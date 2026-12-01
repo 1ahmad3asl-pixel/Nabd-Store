@@ -7,6 +7,7 @@ Sentry.init({
 
 const fs = require("fs");
 const express = require("express");
+const { S3Client, PutObjectCommand, DeleteObjectCommand } = require("@aws-sdk/client-s3");
 const path = require("path");
 const crypto = require("crypto");
 const { parsePhoneNumberFromString, getCountries, getCountryCallingCode } = require("libphonenumber-js");
@@ -64,7 +65,8 @@ const adminSettings = {
   currency_decimals: 3,
   font_family: "Amasis MT Pro",
   dhikr_items: ["سبحان اللّٰه","الحمد للّٰه","لا إله إلا اللّٰه","اللّٰه أكبر"],
-  credit_limit: 0
+  credit_limit: 0,
+  homepage_banners: []
 };
 
 // Failed admin-login attempts are persisted in Postgres so restarts do not reset lockouts.
@@ -341,6 +343,43 @@ async function loadSettings() {
   } catch {
     adminSettings.dhikr_items = ["سبحان اللّٰه","الحمد للّٰه","لا إله إلا اللّٰه","اللّٰه أكبر"];
   }
+  const savedBanners = await getSetting("homepage_banners", []);
+  try {
+    const parsedBanners = typeof savedBanners === "string" ? JSON.parse(savedBanners) : savedBanners;
+    adminSettings.homepage_banners = Array.isArray(parsedBanners)
+      ? parsedBanners.filter(item => item && Number.isInteger(Number(item.slot)) && Number(item.slot) >= 1 && Number(item.slot) <= 3 && typeof item.key === "string" && typeof item.url === "string").slice(0, 3).sort((a, b) => Number(a.slot) - Number(b.slot))
+      : [];
+  } catch {
+    adminSettings.homepage_banners = [];
+  }
+}
+function getHomepageBannerStorage() {
+  const endpoint = String(process.env.AWS_ENDPOINT_URL_S3 || "").trim();
+  const accessKeyId = String(process.env.AWS_ACCESS_KEY_ID || "").trim();
+  const secretAccessKey = String(process.env.AWS_SECRET_ACCESS_KEY || "").trim();
+  if (!endpoint || !accessKeyId || !secretAccessKey) {
+    const error = new Error("تخزين إعلانات الواجهة غير مهيأ على الخادم.");
+    error.code = "BANNER_STORAGE_NOT_CONFIGURED";
+    throw error;
+  }
+  return {
+    client: new S3Client({
+      region: process.env.AWS_REGION || "eu-central-1",
+      endpoint,
+      forcePathStyle: true,
+      credentials: { accessKeyId, secretAccessKey }
+    }),
+    endpoint: endpoint.replace(/\/$/, "")
+  };
+}
+
+function getHomepageBannerPublicUrl(endpoint, key) {
+  return endpoint + "/homepage-banners/" + key.split("/").map(encodeURIComponent).join("/");
+}
+
+async function deleteHomepageBannerObject(key) {
+  const storage = getHomepageBannerStorage();
+  await storage.client.send(new DeleteObjectCommand({ Bucket: "homepage-banners", Key: key }));
 }
 
 function isNumberProduct(product) {
@@ -1288,7 +1327,78 @@ app.get("/api/admin/products", async (req, res) => {
 
 app.get("/api/store-settings", async (req, res) => {
   await loadSettings();
-  res.json({ status: "OK", dhikr_items: adminSettings.dhikr_items });
+  res.json({ status: "OK", dhikr_items: adminSettings.dhikr_items, homepage_banners: adminSettings.homepage_banners.map(({ slot, url }) => ({ slot, url })) });
+});
+
+app.post("/api/admin/homepage-banners/:slot", requireAdmin, express.raw({ type: ["image/jpeg", "image/png", "image/webp"], limit: "5mb" }), async (req, res) => {
+  const slot = Number(req.params.slot);
+  const contentType = String(req.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
+  const extensions = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
+  if (!Number.isInteger(slot) || slot < 1 || slot > 3) return res.status(400).json({ status: "ERROR", message: "موضع الإعلان غير صالح." });
+  if (!extensions[contentType] || !Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ status: "ERROR", message: "ارفع صورة بصيغة JPG أو PNG أو WebP." });
+  const imageBytesValid = contentType === "image/jpeg"
+    ? req.body[0] === 0xff && req.body[1] === 0xd8 && req.body[2] === 0xff
+    : contentType === "image/png"
+      ? req.body.length >= 8 && req.body.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+      : req.body.length >= 12 && req.body.toString("ascii", 0, 4) === "RIFF" && req.body.toString("ascii", 8, 12) === "WEBP";
+  if (!imageBytesValid) return res.status(400).json({ status: "ERROR", message: "محتوى الملف لا يطابق صيغة الصورة المحددة." });
+  if (req.body.length > 5 * 1024 * 1024) return res.status(413).json({ status: "ERROR", message: "حجم الصورة يتجاوز 5 ميغابايت." });
+
+  let storage;
+  let key;
+  try {
+    storage = getHomepageBannerStorage();
+    await loadSettings();
+    const previous = adminSettings.homepage_banners.find(item => Number(item.slot) === slot);
+    key = "homepage/" + slot + "-" + crypto.randomUUID() + "." + extensions[contentType];
+    await storage.client.send(new PutObjectCommand({
+      Bucket: "homepage-banners",
+      Key: key,
+      Body: req.body,
+      ContentType: contentType,
+      CacheControl: "public, max-age=86400"
+    }));
+
+    const banner = { slot, key, url: getHomepageBannerPublicUrl(storage.endpoint, key), content_type: contentType, updated_at: new Date().toISOString() };
+    const next = adminSettings.homepage_banners.filter(item => Number(item.slot) !== slot).concat(banner).sort((a, b) => a.slot - b.slot);
+    await setSetting("homepage_banners", next);
+    adminSettings.homepage_banners = next;
+
+    let oldFileDeleted = true;
+    if (previous?.key) {
+      try {
+        await storage.client.send(new DeleteObjectCommand({ Bucket: "homepage-banners", Key: previous.key }));
+      } catch (deleteError) {
+        oldFileDeleted = false;
+        console.error("Previous homepage banner cleanup failed:", deleteError);
+      }
+    }
+    res.json({ status: "OK", banner, banners: next, old_file_deleted: oldFileDeleted });
+  } catch (error) {
+    if (key && storage) {
+      try { await storage.client.send(new DeleteObjectCommand({ Bucket: "homepage-banners", Key: key })); } catch (_) {}
+    }
+    const unavailable = error.code === "BANNER_STORAGE_NOT_CONFIGURED";
+    res.status(unavailable ? 503 : 500).json({ status: "ERROR", message: unavailable ? error.message : "تعذر رفع صورة الإعلان." });
+  }
+});
+
+app.delete("/api/admin/homepage-banners/:slot", requireAdmin, async (req, res) => {
+  const slot = Number(req.params.slot);
+  if (!Number.isInteger(slot) || slot < 1 || slot > 3) return res.status(400).json({ status: "ERROR", message: "موضع الإعلان غير صالح." });
+  try {
+    await loadSettings();
+    const existing = adminSettings.homepage_banners.find(item => Number(item.slot) === slot);
+    if (!existing) return res.status(404).json({ status: "ERROR", message: "لا توجد صورة في هذا الموضع." });
+    await deleteHomepageBannerObject(existing.key);
+    const next = adminSettings.homepage_banners.filter(item => Number(item.slot) !== slot);
+    await setSetting("homepage_banners", next);
+    adminSettings.homepage_banners = next;
+    res.json({ status: "OK", banners: next, deleted: true });
+  } catch (error) {
+    const unavailable = error.code === "BANNER_STORAGE_NOT_CONFIGURED";
+    res.status(unavailable ? 503 : 500).json({ status: "ERROR", message: unavailable ? error.message : "تعذر حذف ملف الصورة من التخزين." });
+  }
 });
 
 app.get("/api/admin/settings", async (req, res) => {
