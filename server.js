@@ -1943,7 +1943,9 @@ app.post("/api/orders", requireCompleteCustomer, async (req, res) => {
             outcome_unknown: true,
             message: "تعذر تأكيد نتيجة الطلب من Nemer؛ يلزم التحقق قبل إعادة المبلغ."
           }), reservation.order_id]
-        );
+        ).catch(persistError => {
+          console.error("Could not persist pending Nemer order review status:", persistError);
+        });
         return res.status(202).json({
           status: "OK",
           message: "تم استلام طلبك، لكن تعذر تأكيد نتيجته من المزود. الطلب قيد المراجعة، يرجى عدم إعادة إرساله.",
