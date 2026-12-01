@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { getNemerProducts, getNemerProfile, createNemerOrder } = require("../api");
+const { getNemerProducts, getNemerProfile, createNemerOrder, checkNemerOrders } = require("../api");
 
 const originalFetch = global.fetch;
 const originalToken = process.env.NEMER_API_TOKEN;
@@ -128,4 +128,16 @@ test("malformed successful Nemer response is marked as an unknown order outcome"
     assert.equal(error.outcomeUnknown, true);
     return /invalid JSON/i.test(error.message);
   });
+});
+
+test("checkNemerOrders serializes numeric and string provider IDs as valid JSON", async () => {
+  let requestUrl = "";
+  global.fetch = async (url) => {
+    requestUrl = url;
+    return mockJsonResponse({ status: "OK", orders: [] });
+  };
+
+  await checkNemerOrders(["12345", "ORD-abc-123"]);
+  const encoded = new URL(requestUrl).searchParams.get("orders");
+  assert.deepEqual(JSON.parse(encoded), [12345, "ORD-abc-123"]);
 });
