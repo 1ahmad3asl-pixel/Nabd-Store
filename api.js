@@ -30,10 +30,14 @@ async function nemerRequest(endpoint, options = {}) {
         // Keep the timeout active until the response body has been consumed.
         responseText = await response.text();
     } catch (error) {
-        if (error && error.name === "AbortError") {
-            throw new Error("انتهت مهلة الاتصال بخدمة Nemer Card.");
-        }
-        throw new Error("Nemer Card network error: " + (error?.message || "unknown fetch error"));
+        const networkError = new Error(
+            error && error.name === "AbortError"
+                ? "انتهت مهلة الاتصال بخدمة Nemer Card."
+                : "Nemer Card network error: " + (error?.message || "unknown fetch error")
+        );
+        // The request may have reached Nemer even though its response was lost.
+        networkError.outcomeUnknown = true;
+        throw networkError;
     } finally {
         clearTimeout(timeout);
     }
@@ -44,11 +48,15 @@ async function nemerRequest(endpoint, options = {}) {
             data = JSON.parse(responseText);
         } catch {
             if (response.ok) {
-                throw new Error("Nemer Card returned an invalid JSON response.");
+                const error = new Error("Nemer Card returned an invalid JSON response.");
+                error.outcomeUnknown = true;
+                throw error;
             }
         }
     } else if (response.ok) {
-        throw new Error("Nemer Card returned an empty response.");
+        const error = new Error("Nemer Card returned an empty response.");
+        error.outcomeUnknown = true;
+        throw error;
     }
 
     if (!response.ok) {
@@ -58,7 +66,10 @@ async function nemerRequest(endpoint, options = {}) {
             .replace(/\s+/g, " ")
             .split(apiToken).join("[REDACTED]")
             .slice(0, 240);
-        throw new Error("Nemer Card API HTTP " + response.status + apiCode + ": " + safeMessage);
+        const error = new Error("Nemer Card API HTTP " + response.status + apiCode + ": " + safeMessage);
+        // A provider-side 5xx can occur after an order has already been accepted.
+        if (response.status >= 500) error.outcomeUnknown = true;
+        throw error;
     }
 
     if (String(data?.status || "").toLowerCase() === "error") {
