@@ -33,7 +33,11 @@ async function ensureNemerCategoryMap() {
             if (!response.ok) throw new Error("تعذر تحميل خريطة تصنيف المنتجات.");
             return response.json();
         }).then(function(config) {
+            if (!config || typeof config !== "object" || !config.parentIdRules || !config.sectionTopology) {
+                throw new Error("خريطة تصنيف المنتجات غير مكتملة.");
+            }
             state.nemerCategoryMap = config;
+            state.nemerCategoryMapFailed = false;
             return config;
         }).catch(function(error) {
             state.nemerCategoryMapPromise = null;
@@ -2577,7 +2581,7 @@ async function submitGamePickerOrder(product, root) {
             throw new Error(data.message || "تعذر إنشاء الطلب");
         }
         if (data.balance !== undefined) updateBalance(data.balance);
-        showToast("تم إرسال الطلب بنجاح.");
+        showToast(data.message || "تم إرسال الطلب بنجاح.");
         if (root) {
             root.querySelectorAll("input").forEach(function(input) { input.value = ""; });
         }
@@ -3898,7 +3902,7 @@ function renderBalanceProductPicker(group) {
                 const data=await response.json();
                 if(!response.ok||data.status==="ERROR")throw new Error(data.message||"تعذر إنشاء الطلب");
                 if(data.balance!==undefined)updateBalance(data.balance);
-                showToast("تم إرسال الطلب بنجاح.");
+                showToast(data.message || "تم إرسال الطلب بنجاح.");
             })
             .catch(function(error){console.error("Balance order error:",error);showToast(error.message||"تعذر إنشاء الطلب.");})
             .finally(function(){submit.disabled=false;});
@@ -3917,13 +3921,23 @@ function getProductCategory(product) {
 async function loadProducts(options) {
     options = options || {};
     if (state.productsLoadingPromise) return state.productsLoadingPromise;
-    if (!state.nemerCategoryMap && !state.nemerCategoryMapFailed) {
-        state.productsLoadingPromise = ensureNemerCategoryMap().catch(function(error) {
-            console.error("Unified product classifier unavailable; using legacy game matching:", error);
-            return null;
-        }).then(function() {
+    if (!state.nemerCategoryMap) {
+        state.productsLoadingPromise = ensureNemerCategoryMap().then(function() {
             state.productsLoadingPromise = null;
             return loadProducts(options);
+        }).catch(function(error) {
+            state.productsLoadingPromise = null;
+            state.nemerCategoryMapFailed = true;
+            console.error("Product classification map unavailable; refusing to display products in incorrect sections:", error);
+            if (elements.products) {
+                elements.products.innerHTML = "<div class=\"products-loading\"><p>تعذر تحميل خريطة تصنيف المنتجات. لم نعرض المنتجات في أقسام خاطئة.</p><button class=\"buy-btn\" type=\"button\" id=\"retryProductMap\">↻ إعادة المحاولة</button></div>";
+                const retry = document.getElementById("retryProductMap");
+                if (retry) retry.addEventListener("click", function() {
+                    state.nemerCategoryMapFailed = false;
+                    loadProducts({force:true}).catch(function(){});
+                });
+            }
+            throw error;
         });
         return state.productsLoadingPromise;
     }
@@ -3957,29 +3971,36 @@ async function loadProducts(options) {
     state.productsLoadingPromise = (async function() {
         try {
             const controller = new AbortController();
-            // مهلة قصيرة مع إبقاء الواجهة مستجيبة.
+            // المهلة تشمل استلام الرد وقراءة جسم JSON بالكامل.
             const timeout = setTimeout(function() { controller.abort(); }, 15000);
             let response;
+            let data;
             try {
                 response = await fetch(BACKEND_URL + "/api/products", {
                     headers:{Accept:"application/json"},
                     cache:"no-store",
                     signal: controller.signal
                 });
+                data = await response.json();
             } catch (error) {
                 if (error && error.name === "AbortError") {
                     throw new Error("انتهت مهلة تحميل منتجات المتجر.");
+                }
+                if (error instanceof SyntaxError) {
+                    throw new Error("استجابة المنتجات من الخادم ليست JSON صالحًا.");
                 }
                 throw error;
             } finally {
                 clearTimeout(timeout);
             }
-            const data = await response.json();
-            if (!response.ok || data.status === "ERROR") {
-                throw new Error(data.message || "تعذر تحميل المنتجات");
+            if (!response.ok || !data || typeof data !== "object" || data.status === "ERROR") {
+                throw new Error(data && data.message ? data.message : "تعذر تحميل المنتجات");
+            }
+            if (!Array.isArray(data.products)) {
+                throw new Error("استجابة المنتجات من الخادم لا تحتوي على قائمة منتجات صالحة.");
             }
 
-            state.products = Array.isArray(data.products) ? data.products : [];
+            state.products = data.products;
             state.profitRate = Number(data.profit_rate) || 0;
             state.numberProfitRate = Number(data.number_profit_rate) || 0;
             state.profitRateLoaded = true;
@@ -4142,7 +4163,7 @@ async function submitProductOrder(product) {
         if (!response.ok || data.status === "ERROR") throw new Error(data.message || "تعذر إنشاء الطلب");
         closeModal();
         if (data.balance !== undefined) updateBalance(data.balance);
-        showToast("تم إنشاء الطلب بنجاح.");
+        showToast(data.message || "تم إنشاء الطلب بنجاح.");
     } catch (error) {
         console.error("Order error:", error);
         showToast(error.message || "تعذر إنشاء الطلب.");

@@ -1933,7 +1933,49 @@ app.post("/api/orders", requireCompleteCustomer, async (req, res) => {
     try {
         order = await createNemerOrder(productId,{...params,qty,order_uuid:reservation.order_uuid});
     } catch (error) {
-      await refundWalletAfterFailedOrder(reservation);
+      if (error?.outcomeUnknown === true) {
+        // Do not refund automatically: Nemer may have accepted the order before
+        // the connection failed. Keep the reservation charged for reconciliation.
+        await query(
+          "UPDATE orders SET status='pending_review',nemer_response=$1::jsonb WHERE id=$2",
+          [JSON.stringify({
+            status: "pending_review",
+            outcome_unknown: true,
+            message: "تعذر تأكيد نتيجة الطلب من Nemer؛ يلزم التحقق قبل إعادة المبلغ."
+          }), reservation.order_id]
+        ).catch(persistError => {
+          console.error("Could not persist pending Nemer order review status:", persistError);
+        });
+        return res.status(202).json({
+          status: "OK",
+          message: "تم استلام طلبك، لكن تعذر تأكيد نتيجته من المزود. الطلب قيد المراجعة، يرجى عدم إعادة إرساله.",
+          order: { order_id: reservation.order_id, status: "pending_review" },
+          charged: reservation.total_price,
+          balance: Number(reservation.after.toFixed(12))
+        });
+      }
+
+      try {
+        await refundWalletAfterFailedOrder(reservation);
+      } catch (refundError) {
+        console.error("Nemer rejected order but automatic refund failed:", refundError);
+        await query(
+          "UPDATE orders SET status='pending_review',nemer_response=$1::jsonb WHERE id=$2",
+          [JSON.stringify({
+            status: "pending_review",
+            provider_rejected: true,
+            refund_pending: true,
+            message: "رفض المزود الطلب لكن تعذر إتمام إعادة الرصيد تلقائياً؛ يلزم التحقق."
+          }), reservation.order_id]
+        ).catch(persistError => console.error("Could not persist refund review state:", persistError));
+        return res.status(202).json({
+          status: "OK",
+          message: "رفض المزود الطلب، لكن تعذر إتمام إعادة الرصيد تلقائياً. الطلب قيد المراجعة، يرجى عدم إعادة إرساله.",
+          order: { order_id: reservation.order_id, status: "pending_review" },
+          charged: reservation.total_price,
+          balance: Number(reservation.after.toFixed(12))
+        });
+      }
       await query(
         "UPDATE orders SET status='failed',nemer_response=$1::jsonb WHERE id=$2",
         [JSON.stringify({status:"error",message:String(error?.message || "تعذر تنفيذ الطلب من Nemer.")}), reservation.order_id]
@@ -1943,15 +1985,71 @@ app.post("/api/orders", requireCompleteCustomer, async (req, res) => {
 
     const apiStatus = String(order?.status || order?.data?.status || "pending").toLowerCase();
     const failed = ["failed","rejected","cancelled","canceled","error"].includes(apiStatus);
-    if (failed) await refundWalletAfterFailedOrder(reservation);
+    if (failed) {
+      try {
+        await refundWalletAfterFailedOrder(reservation);
+      } catch (refundError) {
+        console.error("Nemer returned a rejected order but automatic refund failed:", refundError);
+        await query(
+          "UPDATE orders SET status='pending_review',nemer_response=$1::jsonb WHERE id=$2",
+          [JSON.stringify({
+            status: "pending_review",
+            provider_rejected: true,
+            refund_pending: true,
+            provider_response: order || {},
+            message: "رفض المزود الطلب لكن تعذر إتمام إعادة الرصيد تلقائياً؛ يلزم التحقق."
+          }), reservation.order_id]
+        ).catch(persistError => console.error("Could not persist refund review state:", persistError));
+        return res.status(202).json({
+          status: "OK",
+          message: "رفض المزود الطلب، لكن تعذر إتمام إعادة الرصيد تلقائياً. الطلب قيد المراجعة، يرجى عدم إعادة إرساله.",
+          order: { order_id: reservation.order_id, status: "pending_review" },
+          charged: reservation.total_price,
+          balance: Number(reservation.after.toFixed(12))
+        });
+      }
+    }
 
     const externalOrderId = String(order?.id ?? order?.order_id ?? order?.data?.id ?? order?.data?.order_id ?? reservation.order_uuid);
-    await query(
-      "UPDATE orders SET order_id=$1,status=$2,nemer_response=$3::jsonb WHERE id=$4",
-      [externalOrderId, failed ? "failed" : apiStatus, JSON.stringify(order || {}), reservation.order_id]
-    );
+    try {
+      const orderWrite = await query(
+        "UPDATE orders SET order_id=$1,status=$2,nemer_response=$3::jsonb WHERE id=$4",
+        [externalOrderId, failed ? "failed" : apiStatus, JSON.stringify(order || {}), reservation.order_id]
+      );
+      if (orderWrite && orderWrite.rowCount === 0) {
+        throw new Error("Order record was not updated after the Nemer response.");
+      }
+    } catch (persistError) {
+      console.error("Could not persist Nemer order response:", persistError);
+      if (failed) throw persistError;
+
+      // Nemer returned a response, but the store could not persist it. The
+      // provider may already be processing the order, so never invite a retry.
+      await query(
+        "UPDATE orders SET status='pending_review',nemer_response=$1::jsonb WHERE id=$2",
+        [JSON.stringify({
+          status: "pending_review",
+          outcome_unknown: true,
+          provider_response: order || {},
+          message: "وصل رد المزود لكن تعذر حفظ نتيجة الطلب؛ يلزم التحقق قبل إعادة المبلغ."
+        }), reservation.order_id]
+      ).catch(reviewPersistError => {
+        console.error("Could not persist pending review after Nemer response:", reviewPersistError);
+      });
+      return res.status(202).json({
+        status: "OK",
+        message: "وصل رد مزود الخدمة، لكن تعذر تثبيت حالة الطلب في المتجر. الطلب قيد المراجعة، يرجى عدم إعادة إرساله.",
+        order: { order_id: reservation.order_id, status: "pending_review" },
+        charged: reservation.total_price,
+        balance: Number(reservation.after.toFixed(12))
+      });
+    }
+
     if (!failed) {
-      await query("UPDATE customers SET orders_count=orders_count+1,updated_at=NOW() WHERE customer_id=$1",[reservation.customer_id]);
+      // Counter bookkeeping is non-critical after the provider response and
+      // order record are safely persisted; it must not trigger a customer retry.
+      await query("UPDATE customers SET orders_count=orders_count+1,updated_at=NOW() WHERE customer_id=$1",[reservation.customer_id])
+        .catch(counterError => console.error("Order count update failed:", counterError));
       // Notify the customer only after Nemer accepted the order and the order record was updated.
       // Notification failures must not turn an already accepted order into a failed purchase response.
       try {
@@ -1978,18 +2076,57 @@ app.post("/api/orders", requireCompleteCustomer, async (req, res) => {
 });
 
 async function refundWalletAfterFailedOrder(reservation) {
-  await withTransaction(async (client) => {
-    const customerResult = await client.query("SELECT balance FROM customers WHERE customer_id=$1 FOR UPDATE",[reservation.customer_id]);
+  return withTransaction(async (client) => {
+    // Serialize refunds for this order. The order status transition and wallet
+    // credit happen in the same transaction, so concurrent/retried calls cannot
+    // credit the same reservation twice.
+    const orderResult = await client.query(
+      "SELECT id,customer_id,status FROM orders WHERE id=$1 FOR UPDATE",
+      [reservation.order_id]
+    );
+    const order = orderResult.rows[0];
+    if (!order) throw new Error("تعذر العثور على الطلب لإعادة المبلغ.");
+    if (String(order.customer_id) !== String(reservation.customer_id)) {
+      throw new Error("بيانات العميل لا تطابق الطلب المطلوب استرداده.");
+    }
+    if (String(order.status || "").toLowerCase() === "failed") {
+      return { refunded: false, alreadyRefunded: true };
+    }
+    if (String(order.status || "").toLowerCase() !== "processing") {
+      throw new Error("حالة الطلب لا تسمح بإعادة المبلغ تلقائياً.");
+    }
+
+    const existingRefund = await client.query(
+      "SELECT id FROM transactions WHERE type='refund' AND reference_type='order' AND reference_id=$1 LIMIT 1",
+      [reservation.order_id]
+    );
+    if (existingRefund.rows[0]) {
+      await client.query("UPDATE orders SET status='failed' WHERE id=$1",[reservation.order_id]);
+      return { refunded: false, alreadyRefunded: true };
+    }
+
+    const customerResult = await client.query(
+      "SELECT balance FROM customers WHERE customer_id=$1 FOR UPDATE",
+      [reservation.customer_id]
+    );
     if (!customerResult.rows[0]) throw new Error("تعذر العثور على حساب العميل لإعادة المبلغ.");
+    const refundAmount = Number(reservation.total_price);
+    if (!Number.isFinite(refundAmount) || refundAmount <= 0) {
+      throw new Error("قيمة الاسترداد غير صالحة.");
+    }
     const before = Number(customerResult.rows[0].balance || 0);
-    const after = before + Number(reservation.total_price || 0);
-    await client.query("UPDATE customers SET balance=$1,updated_at=NOW() WHERE customer_id=$2",[after.toFixed(12),reservation.customer_id]);
+    const after = before + refundAmount;
+    await client.query(
+      "UPDATE customers SET balance=$1,updated_at=NOW() WHERE customer_id=$2",
+      [after.toFixed(12),reservation.customer_id]
+    );
     const transactionId = "TXN-" + crypto.randomUUID();
     await client.query(
       "INSERT INTO transactions (id,customer_id,amount,type,balance_before,balance_after,reference_type,reference_id,note) VALUES($1,$2,$3,'refund',$4,$5,'order',$6,$7)",
-      [transactionId,reservation.customer_id,Number(reservation.total_price.toFixed(12)),Number(before.toFixed(12)),Number(after.toFixed(12)),reservation.order_id,"إعادة مبلغ طلب فشل تنفيذه"]
+      [transactionId,reservation.customer_id,Number(refundAmount.toFixed(12)),Number(before.toFixed(12)),Number(after.toFixed(12)),reservation.order_id,"إعادة مبلغ طلب فشل تنفيذه"]
     );
     await client.query("UPDATE orders SET status='failed' WHERE id=$1",[reservation.order_id]);
+    return { refunded: true, balance: after };
   });
 }
 
@@ -2004,12 +2141,20 @@ app.get("/api/orders/check", requireCompleteCustomer, async (req, res) => {
     }
 
     const owned = await query(
-      "SELECT order_id FROM orders WHERE customer_id=$1 AND order_id = ANY($2::text[])",
+      "SELECT order_id,status FROM orders WHERE customer_id=$1 AND order_id = ANY($2::text[])",
       [req.customer.customer_id, orderIds.map(String)]
     );
-    const allowed = owned.rows.map(row => String(row.order_id));
+    const allowed = owned.rows
+      .filter(row => String(row.status || "").toLowerCase() !== "pending_review")
+      .map(row => String(row.order_id));
     if (!allowed.length) {
-      return res.status(404).json({ status: "ERROR", message: "لا توجد طلبات تخص هذا الحساب." });
+      const hasPendingReview = owned.rows.some(row => String(row.status || "").toLowerCase() === "pending_review");
+      return res.status(hasPendingReview ? 202 : 404).json({
+        status: hasPendingReview ? "PENDING" : "ERROR",
+        message: hasPendingReview
+          ? "هذا الطلب قيد المراجعة لأن نتيجة المزود لم تتأكد بعد. لا تعِد إرسال الطلب."
+          : "لا توجد طلبات قابلة للتحقق تخص هذا الحساب."
+      });
     }
 
     const result = await checkNemerOrders(allowed);
