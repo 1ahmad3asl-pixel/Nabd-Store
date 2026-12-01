@@ -33,7 +33,11 @@ async function ensureNemerCategoryMap() {
             if (!response.ok) throw new Error("تعذر تحميل خريطة تصنيف المنتجات.");
             return response.json();
         }).then(function(config) {
+            if (!config || typeof config !== "object" || !config.parentIdRules || !config.sectionTopology) {
+                throw new Error("خريطة تصنيف المنتجات غير مكتملة.");
+            }
             state.nemerCategoryMap = config;
+            state.nemerCategoryMapFailed = false;
             return config;
         }).catch(function(error) {
             state.nemerCategoryMapPromise = null;
@@ -3917,13 +3921,23 @@ function getProductCategory(product) {
 async function loadProducts(options) {
     options = options || {};
     if (state.productsLoadingPromise) return state.productsLoadingPromise;
-    if (!state.nemerCategoryMap && !state.nemerCategoryMapFailed) {
-        state.productsLoadingPromise = ensureNemerCategoryMap().catch(function(error) {
-            console.error("Unified product classifier unavailable; using legacy game matching:", error);
-            return null;
-        }).then(function() {
+    if (!state.nemerCategoryMap) {
+        state.productsLoadingPromise = ensureNemerCategoryMap().then(function() {
             state.productsLoadingPromise = null;
             return loadProducts(options);
+        }).catch(function(error) {
+            state.productsLoadingPromise = null;
+            state.nemerCategoryMapFailed = true;
+            console.error("Product classification map unavailable; refusing to display products in incorrect sections:", error);
+            if (elements.products) {
+                elements.products.innerHTML = "<div class=\\"products-loading\\"><p>تعذر تحميل خريطة تصنيف المنتجات. لم نعرض المنتجات في أقسام خاطئة.</p><button class=\\"buy-btn\\" type=\\"button\\" id=\\"retryProductMap\\">↻ إعادة المحاولة</button></div>";
+                const retry = document.getElementById("retryProductMap");
+                if (retry) retry.addEventListener("click", function() {
+                    state.nemerCategoryMapFailed = false;
+                    loadProducts({force:true}).catch(function(){});
+                });
+            }
+            throw error;
         });
         return state.productsLoadingPromise;
     }
