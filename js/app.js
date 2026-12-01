@@ -3809,29 +3809,36 @@ async function loadProducts(options) {
     state.productsLoadingPromise = (async function() {
         try {
             const controller = new AbortController();
-            // مهلة قصيرة مع إبقاء الواجهة مستجيبة.
+            // تشمل المهلة استلام جسم الرد وقراءة JSON بالكامل.
             const timeout = setTimeout(function() { controller.abort(); }, 15000);
             let response;
+            let data;
             try {
                 response = await fetch(BACKEND_URL + "/api/products", {
                     headers:{Accept:"application/json"},
                     cache:"no-store",
                     signal: controller.signal
                 });
+                data = await response.json();
             } catch (error) {
                 if (error && error.name === "AbortError") {
                     throw new Error("انتهت مهلة تحميل منتجات المتجر.");
+                }
+                if (error instanceof SyntaxError) {
+                    throw new Error("استجابة المنتجات من الخادم ليست JSON صالحًا.");
                 }
                 throw error;
             } finally {
                 clearTimeout(timeout);
             }
-            const data = await response.json();
-            if (!response.ok || data.status === "ERROR") {
-                throw new Error(data.message || "تعذر تحميل المنتجات");
+            if (!response.ok || !data || typeof data !== "object" || String(data.status || "").toLowerCase() === "error") {
+                throw new Error(data && data.message ? data.message : "تعذر تحميل المنتجات");
+            }
+            if (!Array.isArray(data.products)) {
+                throw new Error("استجابة المنتجات من الخادم لا تحتوي على قائمة منتجات صالحة.");
             }
 
-            state.products = Array.isArray(data.products) ? data.products : [];
+            state.products = data.products;
             state.profitRate = Number(data.profit_rate) || 0;
             state.numberProfitRate = Number(data.number_profit_rate) || 0;
             state.profitRateLoaded = true;
