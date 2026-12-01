@@ -21,6 +21,11 @@ const pageNames = [
 test("public HTML pages are grouped in pages/ and served at their existing URLs", () => {
   const rootHtmlFiles = fs.readdirSync(projectRoot).filter((name) => name.endsWith(".html"));
   assert.deepEqual(rootHtmlFiles, []);
+  assert.equal(
+    fs.existsSync(path.join(projectRoot, "Nemer Files", "نمر كارد الرئيسية.html")),
+    true,
+    "Nemer supplier reference stays in Nemer Files and is not a public page"
+  );
 
   for (const pageName of pageNames) {
     assert.equal(fs.existsSync(path.join(projectRoot, "pages", pageName)), true, `${pageName} is in pages/`);

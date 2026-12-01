@@ -141,7 +141,8 @@ const adminState = {
         store_name: "Nabd-Store",
         currency: "USD",
         currency_decimals: 3,
-        font_family: "Dubai Medium"
+        font_family: "Dubai Medium",
+        homepage_banners: []
     }
 };
 
@@ -1415,6 +1416,13 @@ function initializeSettings() {
     }
 
     const saveDhikr = document.getElementById("saveDhikrSettings");
+    document.querySelectorAll("[data-banner-upload]").forEach(function(button) {
+        button.addEventListener("click", function() { uploadHomepageBanner(Number(button.dataset.bannerUpload)); });
+    });
+    document.querySelectorAll("[data-banner-delete]").forEach(function(button) {
+        button.addEventListener("click", function() { deleteHomepageBanner(Number(button.dataset.bannerDelete)); });
+    });
+
     const dhikrInput = document.getElementById("dhikrItems");
     if (saveDhikr) {
         saveDhikr.addEventListener("click", saveDhikrSettings);
@@ -1500,6 +1508,7 @@ function updateSettingsUI() {
             : "سبحان اللّٰه\nالحمد للّٰه\nلا إله إلا اللّٰه\nاللّٰه أكبر";
         updateAnnouncementCount();
     }
+    renderHomepageBannerSettings();
     applyAdminFont(adminState.settings.font_family ?? "Dubai Medium");
     setText("adminFontPreview", adminState.settings.font_family ?? "Dubai Medium");
     setText("adminDecimalsPreview", (Number(adminState.settings.currency_decimals ?? 3) === 2 ? "2 خانتان عشريتان" : "3 خانات عشرية"));
@@ -1530,6 +1539,86 @@ function updateAnnouncementCount() {
     const lines = input.value.split(/\r?\n/);
     const used = lines.filter(line => line.trim()).length;
     counter.textContent = used + " من 10 أسطر";
+}
+
+function renderHomepageBannerSettings() {
+    const banners = Array.isArray(adminState.settings.homepage_banners) ? adminState.settings.homepage_banners : [];
+    for (let slot = 1; slot <= 3; slot++) {
+        const banner = banners.find(function(item) { return Number(item.slot) === slot; });
+        const preview = document.getElementById("homepageBannerPreview" + slot);
+        const empty = document.getElementById("homepageBannerEmpty" + slot);
+        const remove = document.querySelector('[data-banner-delete="' + slot + '"]');
+        if (preview) {
+            if (banner && banner.url) {
+                preview.src = banner.url;
+                preview.hidden = false;
+            } else {
+                preview.removeAttribute("src");
+                preview.hidden = true;
+            }
+        }
+        if (empty) empty.hidden = Boolean(banner && banner.url);
+        if (remove) remove.disabled = !(banner && banner.key);
+    }
+}
+
+async function uploadHomepageBanner(slot) {
+    const input = document.getElementById("homepageBannerFile" + slot);
+    const button = document.querySelector('[data-banner-upload="' + slot + '"]');
+    const file = input && input.files && input.files[0];
+    if (!file) {
+        showAdminToast("اختر صورة أولاً.");
+        return;
+    }
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+        showAdminToast("الصيغ المدعومة هي JPG وPNG وWebP.");
+        return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+        showAdminToast("حجم الصورة يجب ألا يتجاوز 5 ميغابايت.");
+        return;
+    }
+
+    if (button) { button.disabled = true; button.textContent = "جارٍ الرفع..."; }
+    try {
+        const response = await fetch(ADMIN_API.base + "/homepage-banners/" + slot, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Accept": "application/json", "Content-Type": file.type },
+            body: file
+        });
+        let data = {};
+        try { data = await response.json(); } catch (_) {}
+        if (!response.ok) throw new Error(data.message || "تعذر رفع الصورة.");
+        adminState.settings.homepage_banners = data.banners || [];
+        renderHomepageBannerSettings();
+        input.value = "";
+        showAdminToast(data.old_file_deleted === false
+            ? "تم رفع الصورة، لكن تعذر حذف النسخة القديمة تلقائياً."
+            : "تم رفع الصورة وحفظها.");
+    } catch (error) {
+        console.error(error);
+        showAdminToast(error.message || "تعذر رفع الصورة.");
+    } finally {
+        if (button) { button.disabled = false; button.textContent = "رفع الصورة"; }
+    }
+}
+
+async function deleteHomepageBanner(slot) {
+    const button = document.querySelector('[data-banner-delete="' + slot + '"]');
+    if (!window.confirm("سيتم حذف ملف الصورة من التخزين نهائياً. هل تريد المتابعة؟")) return;
+    if (button) { button.disabled = true; button.textContent = "جارٍ الحذف..."; }
+    try {
+        const data = await ADMIN_API.request("/homepage-banners/" + slot, { method: "DELETE" });
+        adminState.settings.homepage_banners = data.banners || [];
+        renderHomepageBannerSettings();
+        showAdminToast("تم حذف الصورة من التخزين.");
+    } catch (error) {
+        console.error(error);
+        showAdminToast(error.message || "تعذر حذف الصورة.");
+    } finally {
+        if (button) { button.disabled = false; button.textContent = "حذف"; }
+    }
 }
 
 async function saveDhikrSettings() {

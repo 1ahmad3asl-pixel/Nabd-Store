@@ -27,13 +27,17 @@ async function nemerRequest(endpoint, options = {}) {
                 signal: controller.signal
             }
         );
-        // Keep the timeout active until the provider response body is consumed.
+        // Keep the timeout active until the response body has been consumed.
         responseText = await response.text();
     } catch (error) {
-        if (error && error.name === "AbortError") {
-            throw new Error("انتهت مهلة الاتصال بخدمة Nemer Card.");
-        }
-        throw error;
+        const networkError = new Error(
+            error && error.name === "AbortError"
+                ? "انتهت مهلة الاتصال بخدمة Nemer Card."
+                : "Nemer Card network error: " + (error?.message || "unknown fetch error")
+        );
+        // The request may have reached Nemer even though its response was lost.
+        networkError.outcomeUnknown = true;
+        throw networkError;
     } finally {
         clearTimeout(timeout);
     }
@@ -43,12 +47,16 @@ async function nemerRequest(endpoint, options = {}) {
         try {
             data = JSON.parse(responseText);
         } catch {
-            if (response.ok && options.strictJson === true) {
-                throw new Error("Nemer Card returned an invalid JSON response.");
+            if (response.ok) {
+                const error = new Error("Nemer Card returned an invalid JSON response.");
+                error.outcomeUnknown = true;
+                throw error;
             }
         }
-    } else if (response.ok && options.strictJson === true) {
-        throw new Error("Nemer Card returned an empty response.");
+    } else if (response.ok) {
+        const error = new Error("Nemer Card returned an empty response.");
+        error.outcomeUnknown = true;
+        throw error;
     }
 
     if (!response.ok) {
@@ -58,10 +66,13 @@ async function nemerRequest(endpoint, options = {}) {
             .replace(/\s+/g, " ")
             .split(apiToken).join("[REDACTED]")
             .slice(0, 240);
-        throw new Error("Nemer Card API HTTP " + response.status + apiCode + ": " + safeMessage);
+        const error = new Error("Nemer Card API HTTP " + response.status + apiCode + ": " + safeMessage);
+        // A provider-side 5xx can occur after an order has already been accepted.
+        if (response.status >= 500) error.outcomeUnknown = true;
+        throw error;
     }
 
-    if (options.rejectApplicationErrors === true && String(data?.status || "").toLowerCase() === "error") {
+    if (String(data?.status || "").toLowerCase() === "error") {
         const apiMessage = data.message || data.error || data.detail || "The provider rejected the request.";
         const safeMessage = String(apiMessage)
             .replace(/\s+/g, " ")
@@ -76,10 +87,7 @@ async function nemerRequest(endpoint, options = {}) {
 async function getNemerProducts() {
     // الأسعار والمنتجات تُجلب مباشرة من Nemer دائمًا.
     // لا نستخدم Cache هنا حتى لا يتم تنفيذ طلب أو تسعير اعتمادًا على سعر قديم.
-    const response = await nemerRequest("/client/api/products", {
-        strictJson: true,
-        rejectApplicationErrors: true
-    });
+    const response = await nemerRequest("/client/api/products");
 
     if (Array.isArray(response)) return response;
     if (Array.isArray(response?.products)) return response.products;
@@ -96,23 +104,23 @@ async function getNemerProfile() {
 }
 
 async function createNemerOrder(productId, params = {}) {
-    const query = new URLSearchParams();
-
-    for (const [key, value] of Object.entries(params)) {
-        if (value !== undefined && value !== null && value !== "") {
-            query.append(key, value);
+    return await nemerRequest(
+        "/client/api/newOrder/" + encodeURIComponent(String(productId)),
+        {
+            method: "POST",
+            body: params
         }
-    }
-
-    const response = await nemerRequest(
-        `/client/api/newOrder/${productId}/params?${query.toString()}`
     );
-
-    return response;
 }
 
 async function checkNemerOrders(orderIds) {
-    const orders = `[${orderIds.join(",")}]`;
+    // Nemer commonly uses numeric order IDs; preserve those as numbers while
+    // safely quoting any non-numeric IDs instead of constructing invalid JSON.
+    const normalizedIds = orderIds.map(id => {
+        const value = String(id);
+        return /^\d+$/.test(value) ? Number(value) : value;
+    });
+    const orders = JSON.stringify(normalizedIds);
 
     return await nemerRequest(
         `/client/api/check?orders=${encodeURIComponent(orders)}`

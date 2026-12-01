@@ -12,9 +12,10 @@ test("public stylesheets and scripts are revalidated instead of cached for a wee
 });
 
 test("service worker refreshes assets without reusing the browser HTTP cache", () => {
-  assert.match(workerSource, /const CACHE_VERSION = "nabd-static-v38"/);
+  assert.match(workerSource, /const CACHE_VERSION = "nabd-static-v41"/);
   assert.match(workerSource, /function isExecutableAsset\(url\)[\s\S]*?\.\(\?:css\|js\)/);
   assert.match(workerSource, /isExecutableAsset\(url\)\s*\?\s*0\s*:\s*ASSET_TTL/);
   assert.match(workerSource, /fetch\(request,\s*\{\s*cache:\s*["']no-store["']\s*\}\)/);
-  assert.match(appSource, /serviceWorker\.register\("\/sw\.js\?v=20261125-responsive1"/);
+  assert.match(appSource, /serviceWorker\.register\("\/sw\.js\?v=20261201-home3"/);
 });
+
