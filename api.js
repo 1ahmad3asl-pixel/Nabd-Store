@@ -55,7 +55,7 @@ async function nemerRequest(endpoint, options = {}) {
         const apiMessage = data.message || data.error || data.detail || "";
         const apiCode = data.code !== undefined ? " (code " + data.code + ")" : "";
         const safeMessage = String(apiMessage || responseText.slice(0, 240) || response.statusText || "No response details")
-            .replace(/\\s+/g, " ")
+            .replace(/\s+/g, " ")
             .split(apiToken).join("[REDACTED]")
             .slice(0, 240);
         throw new Error("Nemer Card API HTTP " + response.status + apiCode + ": " + safeMessage);
@@ -64,7 +64,7 @@ async function nemerRequest(endpoint, options = {}) {
     if (String(data?.status || "").toLowerCase() === "error") {
         const apiMessage = data.message || data.error || data.detail || "The provider rejected the request.";
         const safeMessage = String(apiMessage)
-            .replace(/\\s+/g, " ")
+            .replace(/\s+/g, " ")
             .split(apiToken).join("[REDACTED]")
             .slice(0, 240);
         throw new Error("Nemer Card API error: " + safeMessage);
