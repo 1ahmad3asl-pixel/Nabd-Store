@@ -3275,7 +3275,7 @@ function quantityRangePlaceholder(min,max){
 
 function safeImageUrl(value) {
     const source = String(value || "").trim();
-    if (!source || source.length > 2048 || source.startsWith("//") || source.startsWith("/\")) return "";
+    if (!source || source.length > 2048 || source.startsWith("//") || source.startsWith("/\\")) return "";
     try {
         const parsed = new URL(source, window.location.origin);
         if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
