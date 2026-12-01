@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { getNemerProducts, getNemerProfile } = require("../api");
+const { getNemerProducts, getNemerProfile, createNemerOrder } = require("../api");
 
 const originalFetch = global.fetch;
 const originalToken = process.env.NEMER_API_TOKEN;
@@ -70,4 +70,20 @@ test("Nemer API surfaces application-level errors even when HTTP status is 200",
     getNemerProfile(),
     /Invalid API token/
   );
+});
+
+test("createNemerOrder uses the documented POST product endpoint and JSON parameters", async () => {
+  let request;
+  global.fetch = async (url, options) => {
+    request = { url, options };
+    return mockJsonResponse({ status: "OK", id: "order-1" });
+  };
+
+  const params = { player_id: "player-123", qty: 2, order_uuid: "order-uuid" };
+  await createNemerOrder("42", params);
+
+  assert.equal(request.url, "https://nemer-card.com/client/api/newOrder/42");
+  assert.equal(request.options.method, "POST");
+  assert.deepEqual(JSON.parse(request.options.body), params);
+  assert.equal(request.options.headers["api-token"], "test-token");
 });
