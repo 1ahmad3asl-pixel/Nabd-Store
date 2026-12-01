@@ -118,7 +118,7 @@ async function checkNemerOrders(orderIds) {
     // safely quoting any non-numeric IDs instead of constructing invalid JSON.
     const normalizedIds = orderIds.map(id => {
         const value = String(id);
-        return /^\\d+$/.test(value) ? Number(value) : value;
+        return /^\d+$/.test(value) ? Number(value) : value;
     });
     const orders = JSON.stringify(normalizedIds);
 
