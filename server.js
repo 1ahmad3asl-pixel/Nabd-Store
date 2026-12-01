@@ -1968,12 +1968,45 @@ app.post("/api/orders", requireCompleteCustomer, async (req, res) => {
     if (failed) await refundWalletAfterFailedOrder(reservation);
 
     const externalOrderId = String(order?.id ?? order?.order_id ?? order?.data?.id ?? order?.data?.order_id ?? reservation.order_uuid);
-    await query(
-      "UPDATE orders SET order_id=$1,status=$2,nemer_response=$3::jsonb WHERE id=$4",
-      [externalOrderId, failed ? "failed" : apiStatus, JSON.stringify(order || {}), reservation.order_id]
-    );
+    try {
+      const orderWrite = await query(
+        "UPDATE orders SET order_id=$1,status=$2,nemer_response=$3::jsonb WHERE id=$4",
+        [externalOrderId, failed ? "failed" : apiStatus, JSON.stringify(order || {}), reservation.order_id]
+      );
+      if (orderWrite && orderWrite.rowCount === 0) {
+        throw new Error("Order record was not updated after the Nemer response.");
+      }
+    } catch (persistError) {
+      console.error("Could not persist Nemer order response:", persistError);
+      if (failed) throw persistError;
+
+      // Nemer returned a response, but the store could not persist it. The
+      // provider may already be processing the order, so never invite a retry.
+      await query(
+        "UPDATE orders SET status='pending_review',nemer_response=$1::jsonb WHERE id=$2",
+        [JSON.stringify({
+          status: "pending_review",
+          outcome_unknown: true,
+          provider_response: order || {},
+          message: "وصل رد المزود لكن تعذر حفظ نتيجة الطلب؛ يلزم التحقق قبل إعادة المبلغ."
+        }), reservation.order_id]
+      ).catch(reviewPersistError => {
+        console.error("Could not persist pending review after Nemer response:", reviewPersistError);
+      });
+      return res.status(202).json({
+        status: "OK",
+        message: "وصل رد مزود الخدمة، لكن تعذر تثبيت حالة الطلب في المتجر. الطلب قيد المراجعة، يرجى عدم إعادة إرساله.",
+        order: { order_id: reservation.order_id, status: "pending_review" },
+        charged: reservation.total_price,
+        balance: Number(reservation.after.toFixed(12))
+      });
+    }
+
     if (!failed) {
-      await query("UPDATE customers SET orders_count=orders_count+1,updated_at=NOW() WHERE customer_id=$1",[reservation.customer_id]);
+      // Counter bookkeeping is non-critical after the provider response and
+      // order record are safely persisted; it must not trigger a customer retry.
+      await query("UPDATE customers SET orders_count=orders_count+1,updated_at=NOW() WHERE customer_id=$1",[reservation.customer_id])
+        .catch(counterError => console.error("Order count update failed:", counterError));
       // Notify the customer only after Nemer accepted the order and the order record was updated.
       // Notification failures must not turn an already accepted order into a failed purchase response.
       try {
