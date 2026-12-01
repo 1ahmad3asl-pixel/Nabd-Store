@@ -2581,7 +2581,7 @@ async function submitGamePickerOrder(product, root) {
             throw new Error(data.message || "تعذر إنشاء الطلب");
         }
         if (data.balance !== undefined) updateBalance(data.balance);
-        showToast("تم إرسال الطلب بنجاح.");
+        showToast(data.message || "تم إرسال الطلب بنجاح.");
         if (root) {
             root.querySelectorAll("input").forEach(function(input) { input.value = ""; });
         }
@@ -3902,7 +3902,7 @@ function renderBalanceProductPicker(group) {
                 const data=await response.json();
                 if(!response.ok||data.status==="ERROR")throw new Error(data.message||"تعذر إنشاء الطلب");
                 if(data.balance!==undefined)updateBalance(data.balance);
-                showToast("تم إرسال الطلب بنجاح.");
+                showToast(data.message || "تم إرسال الطلب بنجاح.");
             })
             .catch(function(error){console.error("Balance order error:",error);showToast(error.message||"تعذر إنشاء الطلب.");})
             .finally(function(){submit.disabled=false;});
@@ -4163,7 +4163,7 @@ async function submitProductOrder(product) {
         if (!response.ok || data.status === "ERROR") throw new Error(data.message || "تعذر إنشاء الطلب");
         closeModal();
         if (data.balance !== undefined) updateBalance(data.balance);
-        showToast("تم إنشاء الطلب بنجاح.");
+        showToast(data.message || "تم إنشاء الطلب بنجاح.");
     } catch (error) {
         console.error("Order error:", error);
         showToast(error.message || "تعذر إنشاء الطلب.");
