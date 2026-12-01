@@ -10,6 +10,7 @@ async function nemerRequest(endpoint, options = {}) {
     const timeout = setTimeout(() => controller.abort(), options.timeoutMs || 15000);
 
     let response;
+    let responseText;
     try {
         response = await fetch(
             NEMER_API_BASE + endpoint,
@@ -20,12 +21,14 @@ async function nemerRequest(endpoint, options = {}) {
                     "Content-Type": "application/json",
                     "api-token": apiToken
                 },
-                body: options.body
+                body: options.body !== undefined
                     ? JSON.stringify(options.body)
                     : undefined,
                 signal: controller.signal
             }
         );
+        // Keep the timeout active until the response body has been consumed.
+        responseText = await response.text();
     } catch (error) {
         if (error && error.name === "AbortError") {
             throw new Error("انتهت مهلة الاتصال بخدمة Nemer Card.");
@@ -35,22 +38,36 @@ async function nemerRequest(endpoint, options = {}) {
         clearTimeout(timeout);
     }
 
-    const responseText = await response.text();
     let data = {};
-    try {
-        data = responseText ? JSON.parse(responseText) : {};
-    } catch {
-        data = {};
+    if (responseText && responseText.trim()) {
+        try {
+            data = JSON.parse(responseText);
+        } catch {
+            if (response.ok) {
+                throw new Error("Nemer Card returned an invalid JSON response.");
+            }
+        }
+    } else if (response.ok) {
+        throw new Error("Nemer Card returned an empty response.");
     }
 
     if (!response.ok) {
         const apiMessage = data.message || data.error || data.detail || "";
         const apiCode = data.code !== undefined ? " (code " + data.code + ")" : "";
         const safeMessage = String(apiMessage || responseText.slice(0, 240) || response.statusText || "No response details")
-            .replace(/\s+/g, " ")
+            .replace(/\\s+/g, " ")
             .split(apiToken).join("[REDACTED]")
             .slice(0, 240);
         throw new Error("Nemer Card API HTTP " + response.status + apiCode + ": " + safeMessage);
+    }
+
+    if (String(data?.status || "").toLowerCase() === "error") {
+        const apiMessage = data.message || data.error || data.detail || "The provider rejected the request.";
+        const safeMessage = String(apiMessage)
+            .replace(/\\s+/g, " ")
+            .split(apiToken).join("[REDACTED]")
+            .slice(0, 240);
+        throw new Error("Nemer Card API error: " + safeMessage);
     }
 
     return data;
@@ -68,7 +85,7 @@ async function getNemerProducts() {
     if (Array.isArray(response?.data?.products)) return response.data.products;
     if (Array.isArray(response?.data?.results)) return response.data.results;
 
-    return [];
+    throw new Error("Nemer Card returned an unexpected products response format.");
 }
 
 async function getNemerProfile() {
@@ -76,19 +93,13 @@ async function getNemerProfile() {
 }
 
 async function createNemerOrder(productId, params = {}) {
-    const query = new URLSearchParams();
-
-    for (const [key, value] of Object.entries(params)) {
-        if (value !== undefined && value !== null && value !== "") {
-            query.append(key, value);
+    return await nemerRequest(
+        "/client/api/newOrder/" + encodeURIComponent(String(productId)),
+        {
+            method: "POST",
+            body: params
         }
-    }
-
-    const response = await nemerRequest(
-        `/client/api/newOrder/${productId}/params?${query.toString()}`
     );
-
-    return response;
 }
 
 async function checkNemerOrders(orderIds) {
