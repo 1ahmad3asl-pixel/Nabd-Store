@@ -30,3 +30,20 @@ test("order status checks never send local pending-review IDs to Nemer", () => {
   assert.match(checkRoute, /hasPendingReview/);
   assert.match(checkRoute, /لا تعِد إرسال الطلب/);
 });
+test("a Nemer response that cannot be persisted is returned as pending review, never as a retryable failure", () => {
+  const persistStart = orderRoute.indexOf("const externalOrderId =");
+  const persistEnd = orderRoute.indexOf("if (!failed) {", persistStart);
+  const persistence = orderRoute.slice(persistStart, persistEnd);
+  assert.match(persistence, /Could not persist Nemer order response/);
+  assert.match(persistence, /status: "pending_review"/);
+  assert.match(persistence, /return res\.status\(202\)/);
+  assert.match(persistence, /يرجى عدم إعادة إرساله/);
+  assert.doesNotMatch(persistence, /refundWalletAfterFailedOrder/);
+});
+
+test("non-critical order-count bookkeeping cannot turn a persisted provider response into an order failure", () => {
+  const counterStart = orderRoute.indexOf("Order count update failed:");
+  assert.ok(counterStart >= 0, "order count update must log and absorb bookkeeping errors");
+  const counterSection = orderRoute.slice(counterStart - 220, counterStart + 100);
+  assert.match(counterSection, /\.catch\(counterError/);
+});
