@@ -3275,7 +3275,7 @@ function quantityRangePlaceholder(min,max){
 
 function safeImageUrl(value) {
     const source = String(value || "").trim();
-    if (!source || source.length > 2048 || source.startsWith("//") || source.startsWith("/\\")) return "";
+    if (!source || source.length > 2048 || source.startsWith("//") || source.startsWith("/\")) return "";
     try {
         const parsed = new URL(source, window.location.origin);
         if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
@@ -3930,7 +3930,7 @@ async function loadProducts(options) {
             state.nemerCategoryMapFailed = true;
             console.error("Product classification map unavailable; refusing to display products in incorrect sections:", error);
             if (elements.products) {
-                elements.products.innerHTML = "<div class=\\"products-loading\\"><p>تعذر تحميل خريطة تصنيف المنتجات. لم نعرض المنتجات في أقسام خاطئة.</p><button class=\\"buy-btn\\" type=\\"button\\" id=\\"retryProductMap\\">↻ إعادة المحاولة</button></div>";
+                elements.products.innerHTML = "<div class=\"products-loading\"><p>تعذر تحميل خريطة تصنيف المنتجات. لم نعرض المنتجات في أقسام خاطئة.</p><button class=\"buy-btn\" type=\"button\" id=\"retryProductMap\">↻ إعادة المحاولة</button></div>";
                 const retry = document.getElementById("retryProductMap");
                 if (retry) retry.addEventListener("click", function() {
                     state.nemerCategoryMapFailed = false;
