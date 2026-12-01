@@ -1824,3 +1824,6 @@ td{padding:14px 12px!important;}
 .homepage-banner-admin-actions button{flex:1;min-width:76px}
 .homepage-banner-admin-actions button:disabled{opacity:.5;cursor:not-allowed}
 @media(max-width:760px){.homepage-banner-admin-grid{grid-template-columns:1fr}.homepage-banner-admin-slot{padding:12px}}
+
+.homepage-banner-admin-actions .secondary-button{background:transparent;color:var(--text,#eee);border:1px solid var(--border,#444);border-radius:9px;padding:9px 14px}
+.homepage-banner-admin-actions .secondary-button:not(:disabled):hover{border-color:var(--primary,#d7ad36);color:var(--primary,#d7ad36)}
