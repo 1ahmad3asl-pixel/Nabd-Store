@@ -1327,7 +1327,7 @@ app.get("/api/admin/products", async (req, res) => {
 
 app.get("/api/store-settings", async (req, res) => {
   await loadSettings();
-  res.json({ status: "OK", dhikr_items: adminSettings.dhikr_items, homepage_banners: adminSettings.homepage_banners });
+  res.json({ status: "OK", dhikr_items: adminSettings.dhikr_items, homepage_banners: adminSettings.homepage_banners.map(({ slot, url }) => ({ slot, url })) });
 });
 
 app.post("/api/admin/homepage-banners/:slot", requireAdmin, express.raw({ type: ["image/jpeg", "image/png", "image/webp"], limit: "5mb" }), async (req, res) => {
