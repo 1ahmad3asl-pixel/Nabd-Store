@@ -1933,6 +1933,26 @@ app.post("/api/orders", requireCompleteCustomer, async (req, res) => {
     try {
         order = await createNemerOrder(productId,{...params,qty,order_uuid:reservation.order_uuid});
     } catch (error) {
+      if (error?.outcomeUnknown === true) {
+        // Do not refund automatically: Nemer may have accepted the order before
+        // the connection failed. Keep the reservation charged for reconciliation.
+        await query(
+          "UPDATE orders SET status='pending_review',nemer_response=$1::jsonb WHERE id=$2",
+          [JSON.stringify({
+            status: "pending_review",
+            outcome_unknown: true,
+            message: "تعذر تأكيد نتيجة الطلب من Nemer؛ يلزم التحقق قبل إعادة المبلغ."
+          }), reservation.order_id]
+        );
+        return res.status(202).json({
+          status: "OK",
+          message: "تم استلام طلبك، لكن تعذر تأكيد نتيجته من المزود. الطلب قيد المراجعة، يرجى عدم إعادة إرساله.",
+          order: { order_id: reservation.order_id, status: "pending_review" },
+          charged: reservation.total_price,
+          balance: Number(reservation.after.toFixed(12))
+        });
+      }
+
       await refundWalletAfterFailedOrder(reservation);
       await query(
         "UPDATE orders SET status='failed',nemer_response=$1::jsonb WHERE id=$2",
@@ -2004,12 +2024,20 @@ app.get("/api/orders/check", requireCompleteCustomer, async (req, res) => {
     }
 
     const owned = await query(
-      "SELECT order_id FROM orders WHERE customer_id=$1 AND order_id = ANY($2::text[])",
+      "SELECT order_id,status FROM orders WHERE customer_id=$1 AND order_id = ANY($2::text[])",
       [req.customer.customer_id, orderIds.map(String)]
     );
-    const allowed = owned.rows.map(row => String(row.order_id));
+    const allowed = owned.rows
+      .filter(row => String(row.status || "").toLowerCase() !== "pending_review")
+      .map(row => String(row.order_id));
     if (!allowed.length) {
-      return res.status(404).json({ status: "ERROR", message: "لا توجد طلبات تخص هذا الحساب." });
+      const hasPendingReview = owned.rows.some(row => String(row.status || "").toLowerCase() === "pending_review");
+      return res.status(hasPendingReview ? 202 : 404).json({
+        status: hasPendingReview ? "PENDING" : "ERROR",
+        message: hasPendingReview
+          ? "هذا الطلب قيد المراجعة لأن نتيجة المزود لم تتأكد بعد. لا تعِد إرسال الطلب."
+          : "لا توجد طلبات قابلة للتحقق تخص هذا الحساب."
+      });
     }
 
     const result = await checkNemerOrders(allowed);
