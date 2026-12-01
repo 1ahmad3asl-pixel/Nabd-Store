@@ -114,7 +114,13 @@ async function createNemerOrder(productId, params = {}) {
 }
 
 async function checkNemerOrders(orderIds) {
-    const orders = `[${orderIds.join(",")}]`;
+    // Nemer commonly uses numeric order IDs; preserve those as numbers while
+    // safely quoting any non-numeric IDs instead of constructing invalid JSON.
+    const normalizedIds = orderIds.map(id => {
+        const value = String(id);
+        return /^\\d+$/.test(value) ? Number(value) : value;
+    });
+    const orders = JSON.stringify(normalizedIds);
 
     return await nemerRequest(
         `/client/api/check?orders=${encodeURIComponent(orders)}`
