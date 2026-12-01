@@ -223,7 +223,7 @@ document.addEventListener("click", function (event) {
 function registerNabdServiceWorker() {
     if (!("serviceWorker" in navigator)) return;
     window.addEventListener("load", function () {
-        navigator.serviceWorker.register("/sw.js?v=20261201-homepage1", {scope:"/"})
+        navigator.serviceWorker.register("/sw.js?v=20261201-sidebar2", {scope:"/"})
             .catch(function (error) {
                 console.warn("Service worker registration skipped:", error);
             });
@@ -704,6 +704,12 @@ function initializeMenu() {
         );
     }
 
+    document.addEventListener("keydown", function(event) {
+        if (event.key === "Escape" && elements.drawer && elements.drawer.classList.contains("active")) {
+            closeMenu();
+        }
+    });
+
 
     const drawerLinks = document.querySelectorAll(".drawer-link");
 
@@ -784,6 +790,7 @@ function openMenu() {
 
     elements.drawer.classList.add("active");
     elements.overlay.classList.add("active");
+    if (elements.menuBtn) elements.menuBtn.setAttribute("aria-expanded", "true");
 
     document.body.style.overflow = "hidden";
 }
@@ -800,6 +807,7 @@ function closeMenu() {
 
     elements.drawer.classList.remove("active");
     elements.overlay.classList.remove("active");
+    if (elements.menuBtn) elements.menuBtn.setAttribute("aria-expanded", "false");
 
     document.body.style.overflow = "";
 }
