@@ -2,7 +2,22 @@
 const Sentry = require("@sentry/node");
 Sentry.init({
   dsn: process.env.SENTRY_DSN || "https://83be9c09b16a36e6746bc56c31b4c7b1@o4512200822816768.ingest.de.sentry.io/4512200936521808",
-  sendDefaultPii: false
+  sendDefaultPii: false,
+  // Preserve the restrictive v10 collection defaults on Sentry v11.
+  dataCollection: {
+    userInfo: false,
+    cookies: false,
+    httpHeaders: {
+      request: { deny: ["forwarded", "-ip", "remote-", "via", "-user"] },
+      response: { deny: ["forwarded", "-ip", "remote-", "via", "-user"] }
+    },
+    httpBodies: [],
+    urlQueryParams: { deny: ["forwarded", "-ip", "remote-", "via", "-user"] },
+    genAI: { inputs: false, outputs: false },
+    databaseQueryData: false,
+    queues: false,
+    graphQL: { document: false, variables: false }
+  }
 });
 
 const fs = require("fs");
