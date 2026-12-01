@@ -2033,18 +2033,57 @@ app.post("/api/orders", requireCompleteCustomer, async (req, res) => {
 });
 
 async function refundWalletAfterFailedOrder(reservation) {
-  await withTransaction(async (client) => {
-    const customerResult = await client.query("SELECT balance FROM customers WHERE customer_id=$1 FOR UPDATE",[reservation.customer_id]);
+  return withTransaction(async (client) => {
+    // Serialize refunds for this order. The order status transition and wallet
+    // credit happen in the same transaction, so concurrent/retried calls cannot
+    // credit the same reservation twice.
+    const orderResult = await client.query(
+      "SELECT id,customer_id,status FROM orders WHERE id=$1 FOR UPDATE",
+      [reservation.order_id]
+    );
+    const order = orderResult.rows[0];
+    if (!order) throw new Error("تعذر العثور على الطلب لإعادة المبلغ.");
+    if (String(order.customer_id) !== String(reservation.customer_id)) {
+      throw new Error("بيانات العميل لا تطابق الطلب المطلوب استرداده.");
+    }
+    if (String(order.status || "").toLowerCase() === "failed") {
+      return { refunded: false, alreadyRefunded: true };
+    }
+    if (String(order.status || "").toLowerCase() !== "processing") {
+      throw new Error("حالة الطلب لا تسمح بإعادة المبلغ تلقائياً.");
+    }
+
+    const existingRefund = await client.query(
+      "SELECT id FROM transactions WHERE type='refund' AND reference_type='order' AND reference_id=$1 LIMIT 1",
+      [reservation.order_id]
+    );
+    if (existingRefund.rows[0]) {
+      await client.query("UPDATE orders SET status='failed' WHERE id=$1",[reservation.order_id]);
+      return { refunded: false, alreadyRefunded: true };
+    }
+
+    const customerResult = await client.query(
+      "SELECT balance FROM customers WHERE customer_id=$1 FOR UPDATE",
+      [reservation.customer_id]
+    );
     if (!customerResult.rows[0]) throw new Error("تعذر العثور على حساب العميل لإعادة المبلغ.");
+    const refundAmount = Number(reservation.total_price);
+    if (!Number.isFinite(refundAmount) || refundAmount <= 0) {
+      throw new Error("قيمة الاسترداد غير صالحة.");
+    }
     const before = Number(customerResult.rows[0].balance || 0);
-    const after = before + Number(reservation.total_price || 0);
-    await client.query("UPDATE customers SET balance=$1,updated_at=NOW() WHERE customer_id=$2",[after.toFixed(12),reservation.customer_id]);
+    const after = before + refundAmount;
+    await client.query(
+      "UPDATE customers SET balance=$1,updated_at=NOW() WHERE customer_id=$2",
+      [after.toFixed(12),reservation.customer_id]
+    );
     const transactionId = "TXN-" + crypto.randomUUID();
     await client.query(
       "INSERT INTO transactions (id,customer_id,amount,type,balance_before,balance_after,reference_type,reference_id,note) VALUES($1,$2,$3,'refund',$4,$5,'order',$6,$7)",
-      [transactionId,reservation.customer_id,Number(reservation.total_price.toFixed(12)),Number(before.toFixed(12)),Number(after.toFixed(12)),reservation.order_id,"إعادة مبلغ طلب فشل تنفيذه"]
+      [transactionId,reservation.customer_id,Number(refundAmount.toFixed(12)),Number(before.toFixed(12)),Number(after.toFixed(12)),reservation.order_id,"إعادة مبلغ طلب فشل تنفيذه"]
     );
     await client.query("UPDATE orders SET status='failed' WHERE id=$1",[reservation.order_id]);
+    return { refunded: true, balance: after };
   });
 }
 
