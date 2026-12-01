@@ -258,6 +258,7 @@ document.addEventListener("DOMContentLoaded", function () {
     initializeDhikrHomeVisibility();
     initializeTheme();
     initializeWhatsAppHitArea();
+    initializeMobileBottomNavigation();
 
     removeAllCategory();
 
@@ -4164,6 +4165,50 @@ function initializeTheme() {
     document.documentElement.dataset.theme = saved === "light" ? "light" : "dark";
 }
 
+
+
+function initializeMobileBottomNavigation() {
+    const nav = document.getElementById("mobileBottomNav");
+    if (!nav) return;
+    const items = Array.from(nav.querySelectorAll("[data-bottom-nav]"));
+    function setActive(key) {
+        items.forEach(function(item) {
+            const active = item.getAttribute("data-bottom-nav") === key;
+            item.classList.toggle("is-active", active);
+            if (active) item.setAttribute("aria-current", "page");
+            else item.removeAttribute("aria-current");
+        });
+    }
+    nav.addEventListener("click", function(event) {
+        const item = event.target.closest("[data-bottom-nav]");
+        if (!item || !nav.contains(item)) return;
+        const key = item.getAttribute("data-bottom-nav");
+        if (key === "menu") {
+            event.preventDefault();
+            const menuButton = document.getElementById("menuBtn");
+            if (menuButton) menuButton.click();
+            return;
+        }
+        if (key === "home") {
+            event.preventDefault();
+            setActive("home");
+            window.location.reload();
+            return;
+        }
+        if (key === "notifications" || key === "orders") {
+            event.preventDefault();
+            setActive(key);
+            handleAction(key);
+            return;
+        }
+        if (key === "balance") setActive("balance");
+    });
+    const internal = document.getElementById("internalPage");
+    if (internal && !internal.hidden) {
+        const title = document.getElementById("internalPageTitle");
+        if (title && title.textContent.trim() === "الإشعارات") setActive("notifications");
+    }
+}
 
 function initializeWhatsAppHitArea() {
     const supportButton = document.querySelector(".whatsapp-float");
