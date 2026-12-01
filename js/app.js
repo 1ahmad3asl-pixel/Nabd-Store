@@ -320,11 +320,14 @@ function renderHomepageBanners(banners) {
         .slice(0, 3);
 
     if (!items.length) {
+        root.dataset.hasBanners = "false";
         root.hidden = true;
         return;
     }
 
-    root.hidden = false;
+    root.dataset.hasBanners = "true";
+    const internalPage = document.getElementById("internalPage");
+    root.hidden = Boolean(internalPage && !internalPage.hidden);
     let activeIndex = 0;
     const slides = [];
     const controls = [];
@@ -410,6 +413,9 @@ function setDhikrHomeVisibility() {
     const isHome = !internalPage || internalPage.hidden;
     bar.hidden = !isHome;
     bar.setAttribute("aria-hidden", isHome ? "false" : "true");
+
+    const banner = document.getElementById("homepageBannerCarousel");
+    if (banner) banner.hidden = !isHome || banner.dataset.hasBanners !== "true";
 }
 
 function initializeDhikrHomeVisibility() {
