@@ -65,6 +65,6 @@ test("automatic refund failures remain pending review and never invite a custome
   assert.match(orderRoute, /Nemer rejected order but automatic refund failed/);
   assert.match(orderRoute, /Nemer returned a rejected order but automatic refund failed/);
   assert.match(orderRoute, /refund_pending: true/);
-  assert.match(orderRoute, /return res\\.status\\(202\\)/);
+  assert.match(orderRoute, /return res\.status\(202\)/);
   assert.match(orderRoute, /يرجى عدم إعادة إرساله/);
 });
