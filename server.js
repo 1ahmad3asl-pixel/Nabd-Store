@@ -1955,7 +1955,27 @@ app.post("/api/orders", requireCompleteCustomer, async (req, res) => {
         });
       }
 
-      await refundWalletAfterFailedOrder(reservation);
+      try {
+        await refundWalletAfterFailedOrder(reservation);
+      } catch (refundError) {
+        console.error("Nemer rejected order but automatic refund failed:", refundError);
+        await query(
+          "UPDATE orders SET status='pending_review',nemer_response=$1::jsonb WHERE id=$2",
+          [JSON.stringify({
+            status: "pending_review",
+            provider_rejected: true,
+            refund_pending: true,
+            message: "رفض المزود الطلب لكن تعذر إتمام إعادة الرصيد تلقائياً؛ يلزم التحقق."
+          }), reservation.order_id]
+        ).catch(persistError => console.error("Could not persist refund review state:", persistError));
+        return res.status(202).json({
+          status: "OK",
+          message: "رفض المزود الطلب، لكن تعذر إتمام إعادة الرصيد تلقائياً. الطلب قيد المراجعة، يرجى عدم إعادة إرساله.",
+          order: { order_id: reservation.order_id, status: "pending_review" },
+          charged: reservation.total_price,
+          balance: Number(reservation.after.toFixed(12))
+        });
+      }
       await query(
         "UPDATE orders SET status='failed',nemer_response=$1::jsonb WHERE id=$2",
         [JSON.stringify({status:"error",message:String(error?.message || "تعذر تنفيذ الطلب من Nemer.")}), reservation.order_id]
@@ -1965,7 +1985,30 @@ app.post("/api/orders", requireCompleteCustomer, async (req, res) => {
 
     const apiStatus = String(order?.status || order?.data?.status || "pending").toLowerCase();
     const failed = ["failed","rejected","cancelled","canceled","error"].includes(apiStatus);
-    if (failed) await refundWalletAfterFailedOrder(reservation);
+    if (failed) {
+      try {
+        await refundWalletAfterFailedOrder(reservation);
+      } catch (refundError) {
+        console.error("Nemer returned a rejected order but automatic refund failed:", refundError);
+        await query(
+          "UPDATE orders SET status='pending_review',nemer_response=$1::jsonb WHERE id=$2",
+          [JSON.stringify({
+            status: "pending_review",
+            provider_rejected: true,
+            refund_pending: true,
+            provider_response: order || {},
+            message: "رفض المزود الطلب لكن تعذر إتمام إعادة الرصيد تلقائياً؛ يلزم التحقق."
+          }), reservation.order_id]
+        ).catch(persistError => console.error("Could not persist refund review state:", persistError));
+        return res.status(202).json({
+          status: "OK",
+          message: "رفض المزود الطلب، لكن تعذر إتمام إعادة الرصيد تلقائياً. الطلب قيد المراجعة، يرجى عدم إعادة إرساله.",
+          order: { order_id: reservation.order_id, status: "pending_review" },
+          charged: reservation.total_price,
+          balance: Number(reservation.after.toFixed(12))
+        });
+      }
+    }
 
     const externalOrderId = String(order?.id ?? order?.order_id ?? order?.data?.id ?? order?.data?.order_id ?? reservation.order_uuid);
     try {
