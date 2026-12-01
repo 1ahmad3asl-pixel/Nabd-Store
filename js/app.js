@@ -21,6 +21,7 @@ const state = {
 
 const BACKEND_URL = "";
 let pendingNotificationRead = null;
+let homepageBannerTimer = null;
 
 async function ensureNemerCategoryMap() {
     if (state.nemerCategoryMap) return state.nemerCategoryMap;
@@ -253,6 +254,7 @@ document.addEventListener("DOMContentLoaded", function () {
     initializeCustomerNotifications();
     initializeSearch();
     initializeDhikrTicker();
+    initializeHomepageBanners();
     initializeDhikrHomeVisibility();
     initializeTheme();
     initializeWhatsAppHitArea();
@@ -294,6 +296,104 @@ async function initializeDhikrTicker() {
         if (Array.isArray(data.dhikr_items)) renderDhikrTicker(data.dhikr_items);
     } catch (error) {
         console.warn("Dhikr settings load skipped:", error);
+    }
+}
+
+function renderHomepageBanners(banners) {
+    const root = document.getElementById("homepageBannerCarousel");
+    const viewport = document.getElementById("homepageBannerViewport");
+    const dots = document.getElementById("homepageBannerDots");
+    if (!root || !viewport || !dots) return;
+
+    if (homepageBannerTimer) {
+        window.clearInterval(homepageBannerTimer);
+        homepageBannerTimer = null;
+    }
+    viewport.replaceChildren();
+    dots.replaceChildren();
+
+    const items = (Array.isArray(banners) ? banners : [])
+        .filter(function(item) {
+            return item && typeof item.url === "string" && /^https:\/\//i.test(item.url);
+        })
+        .sort(function(a, b) { return Number(a.slot) - Number(b.slot); })
+        .slice(0, 3);
+
+    if (!items.length) {
+        root.hidden = true;
+        return;
+    }
+
+    root.hidden = false;
+    let activeIndex = 0;
+    const slides = [];
+    const controls = [];
+
+    function showSlide(index) {
+        activeIndex = (index + items.length) % items.length;
+        slides.forEach(function(slide, slideIndex) {
+            const active = slideIndex === activeIndex;
+            slide.classList.toggle("is-active", active);
+            slide.setAttribute("aria-hidden", active ? "false" : "true");
+        });
+        controls.forEach(function(button, buttonIndex) {
+            button.classList.toggle("is-active", buttonIndex === activeIndex);
+            button.setAttribute("aria-current", buttonIndex === activeIndex ? "true" : "false");
+        });
+    }
+
+    items.forEach(function(item, index) {
+        const slide = document.createElement("div");
+        slide.className = "homepage-banner-slide";
+        slide.setAttribute("aria-hidden", "true");
+        const image = document.createElement("img");
+        image.src = item.url;
+        image.alt = "إعلان المتجر " + (index + 1);
+        image.loading = index === 0 ? "eager" : "lazy";
+        image.decoding = "async";
+        slide.appendChild(image);
+        viewport.appendChild(slide);
+        slides.push(slide);
+
+        if (items.length > 1) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "homepage-banner-dot";
+            button.setAttribute("aria-label", "عرض الإعلان " + (index + 1));
+            button.addEventListener("click", function() {
+                showSlide(index);
+                restartTimer();
+            });
+            dots.appendChild(button);
+            controls.push(button);
+        }
+    });
+
+    function restartTimer() {
+        if (homepageBannerTimer) window.clearInterval(homepageBannerTimer);
+        homepageBannerTimer = null;
+        if (items.length > 1 && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+            homepageBannerTimer = window.setInterval(function() {
+                showSlide(activeIndex + 1);
+            }, 5000);
+        }
+    }
+
+    showSlide(0);
+    restartTimer();
+}
+ 
+async function initializeHomepageBanners() {
+    try {
+        const response = await fetch("/api/store-settings", {
+            headers: {Accept: "application/json"},
+            cache: "no-store"
+        });
+        if (!response.ok) return;
+        const data = await response.json();
+        renderHomepageBanners(data.homepage_banners);
+    } catch (error) {
+        console.warn("Homepage banners load skipped:", error);
     }
 }
 
