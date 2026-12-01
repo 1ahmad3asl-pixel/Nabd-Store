@@ -87,3 +87,45 @@ test("createNemerOrder uses the documented POST product endpoint and JSON parame
   assert.deepEqual(JSON.parse(request.options.body), params);
   assert.equal(request.options.headers["api-token"], "test-token");
 });
+
+test("Nemer network failure is marked as an unknown order outcome", async () => {
+  global.fetch = async () => { throw new Error("socket disconnected"); };
+
+  await assert.rejects(createNemerOrder("42", { player_id: "player-123" }), error => {
+    assert.equal(error.outcomeUnknown, true);
+    return /network error/i.test(error.message);
+  });
+});
+
+test("Nemer HTTP 5xx is marked unknown because the provider may have processed the order", async () => {
+  global.fetch = async () => mockJsonResponse(
+    { message: "upstream failure" },
+    { ok: false, status: 502, statusText: "Bad Gateway" }
+  );
+
+  await assert.rejects(createNemerOrder("42", {}), error => {
+    assert.equal(error.outcomeUnknown, true);
+    return /HTTP 502/.test(error.message);
+  });
+});
+
+test("Nemer explicit HTTP 4xx rejection is not marked as an unknown outcome", async () => {
+  global.fetch = async () => mockJsonResponse(
+    { message: "invalid product" },
+    { ok: false, status: 400, statusText: "Bad Request" }
+  );
+
+  await assert.rejects(createNemerOrder("42", {}), error => {
+    assert.equal(error.outcomeUnknown, undefined);
+    return /HTTP 400/.test(error.message);
+  });
+});
+
+test("malformed successful Nemer response is marked as an unknown order outcome", async () => {
+  global.fetch = async () => mockJsonResponse(null, { rawText: "not-json" });
+
+  await assert.rejects(createNemerOrder("42", {}), error => {
+    assert.equal(error.outcomeUnknown, true);
+    return /invalid JSON/i.test(error.message);
+  });
+});
