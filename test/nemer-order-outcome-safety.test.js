@@ -50,13 +50,13 @@ test("non-critical order-count bookkeeping cannot turn a persisted provider resp
 
 
 test("failed-order refunds lock the order and are idempotent", () => {
-  const helperStart = server.indexOf("\\nasync function refundWalletAfterFailedOrder");
-  const helperEnd = server.indexOf('\\napp.get("/api/orders/check"', helperStart);
+  const helperStart = server.indexOf("\nasync function refundWalletAfterFailedOrder");
+  const helperEnd = server.indexOf('\napp.get("/api/orders/check"', helperStart);
   const helper = server.slice(helperStart, helperEnd);
-  assert.match(helper, /SELECT id,customer_id,status FROM orders WHERE id=\\$1 FOR UPDATE/);
+  assert.match(helper, /SELECT id,customer_id,status FROM orders WHERE id=\$1 FOR UPDATE/);
   assert.match(helper, /status.*failed/);
   assert.match(helper, /status.*processing/);
-  assert.match(helper, /SELECT id FROM transactions WHERE type='refund'.*reference_id=\\$1/);
+  assert.match(helper, /SELECT id FROM transactions WHERE type='refund'.*reference_id=\$1/);
   assert.match(helper, /UPDATE orders SET status='failed'/);
   assert.match(helper, /return withTransaction/);
 });
