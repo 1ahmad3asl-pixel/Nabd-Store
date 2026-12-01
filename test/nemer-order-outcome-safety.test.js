@@ -60,3 +60,11 @@ test("failed-order refunds lock the order and are idempotent", () => {
   assert.match(helper, /UPDATE orders SET status='failed'/);
   assert.match(helper, /return withTransaction/);
 });
+
+test("automatic refund failures remain pending review and never invite a customer retry", () => {
+  assert.match(orderRoute, /Nemer rejected order but automatic refund failed/);
+  assert.match(orderRoute, /Nemer returned a rejected order but automatic refund failed/);
+  assert.match(orderRoute, /refund_pending: true/);
+  assert.match(orderRoute, /return res\\.status\\(202\\)/);
+  assert.match(orderRoute, /يرجى عدم إعادة إرساله/);
+});
