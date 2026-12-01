@@ -4399,3 +4399,41 @@ html[data-theme="dark"] .drawer{background:#111!important;color:#f5f5f5!importan
   justify-content:center;
 }
 .drawer .drawer-link>span:nth-child(2){flex:1;min-width:0}
+
+
+/* Mobile bottom navigation — kept below drawers and dialogs */
+.mobile-bottom-nav{display:none}
+@media(max-width:760px){
+  body{padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+  .mobile-bottom-nav{
+    position:fixed;inset-inline:0;bottom:0;z-index:430;
+    display:grid;grid-template-columns:repeat(5,minmax(0,1fr));
+    min-height:64px;padding:7px 7px calc(7px + env(safe-area-inset-bottom));
+    box-sizing:content-box;
+    background:rgba(12,12,12,.96);
+    border-top:1px solid rgba(212,175,55,.34);
+    box-shadow:0 -7px 24px rgba(0,0,0,.24);
+    backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+  }
+  .mobile-bottom-nav-item{
+    min-width:0;min-height:50px;padding:5px 2px;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
+    border:0;border-radius:11px;background:transparent;color:var(--muted,#aaa);
+    font:inherit;font-size:10px;font-weight:800;line-height:1.2;
+    text-decoration:none;cursor:pointer;touch-action:manipulation;
+  }
+  .mobile-bottom-nav-item svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:0 0 auto}
+  .mobile-bottom-nav-item.is-active{color:var(--primary,#f5c400);background:rgba(245,196,0,.09)}
+  .mobile-bottom-nav-item:focus-visible{outline:2px solid var(--primary,#f5c400);outline-offset:-2px}
+  .whatsapp-float{bottom:calc(82px + env(safe-area-inset-bottom));}
+  body:has(.drawer.active) .mobile-bottom-nav,
+  body:has(#customerLevelsModal.is-open) .mobile-bottom-nav,
+  body:has(.modal.active) .mobile-bottom-nav{visibility:hidden;pointer-events:none}
+  body:has(.drawer.active) .whatsapp-float,
+  body:has(#customerLevelsModal.is-open) .whatsapp-float,
+  body:has(.modal.active) .whatsapp-float{visibility:hidden;pointer-events:none}
+}
+@media(min-width:761px){
+  body{padding-bottom:0}
+}
+html[data-theme="light"] .mobile-bottom-nav{background:rgba(255,255,255,.97);border-top-color:rgba(184,134,11,.3)}
