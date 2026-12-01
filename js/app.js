@@ -9,9 +9,6 @@ const state = {
     productsCacheKey: "nabd-products-cache-v2",
     gameProductsIndex: null,
     gameProductsSource: null,
-    nemerCategoryMap: null,
-    nemerCategoryMapPromise: null,
-    nemerCategoryMapFailed: false,
     selectedCategory: "all",
     balance: 0,
     user: null,
@@ -21,32 +18,6 @@ const state = {
 
 const BACKEND_URL = "";
 let pendingNotificationRead = null;
-let homepageBannerTimer = null;
-
-async function ensureNemerCategoryMap() {
-    if (state.nemerCategoryMap) return state.nemerCategoryMap;
-    if (!state.nemerCategoryMapPromise) {
-        state.nemerCategoryMapPromise = fetch("/config/nemer-category-map.json", {
-            headers: {Accept: "application/json"},
-            cache: "no-cache"
-        }).then(function(response) {
-            if (!response.ok) throw new Error("تعذر تحميل خريطة تصنيف المنتجات.");
-            return response.json();
-        }).then(function(config) {
-            if (!config || typeof config !== "object" || !config.parentIdRules || !config.sectionTopology) {
-                throw new Error("خريطة تصنيف المنتجات غير مكتملة.");
-            }
-            state.nemerCategoryMap = config;
-            state.nemerCategoryMapFailed = false;
-            return config;
-        }).catch(function(error) {
-            state.nemerCategoryMapPromise = null;
-            state.nemerCategoryMapFailed = true;
-            throw error;
-        });
-    }
-    return state.nemerCategoryMapPromise;
-}
 
 /*
  * NABD ISOLATION CONTRACT
@@ -227,7 +198,7 @@ document.addEventListener("click", function (event) {
 function registerNabdServiceWorker() {
     if (!("serviceWorker" in navigator)) return;
     window.addEventListener("load", function () {
-        navigator.serviceWorker.register("/sw.js?v=20261201-home3", {scope:"/"})
+        navigator.serviceWorker.register("/sw.js?v=20261125-responsive1", {scope:"/"})
             .catch(function (error) {
                 console.warn("Service worker registration skipped:", error);
             });
@@ -258,11 +229,9 @@ document.addEventListener("DOMContentLoaded", function () {
     initializeCustomerNotifications();
     initializeSearch();
     initializeDhikrTicker();
-    initializeHomepageBanners();
     initializeDhikrHomeVisibility();
     initializeTheme();
     initializeWhatsAppHitArea();
-    initializeMobileBottomNavigation();
 
     removeAllCategory();
 
@@ -304,107 +273,6 @@ async function initializeDhikrTicker() {
     }
 }
 
-function renderHomepageBanners(banners) {
-    const root = document.getElementById("homepageBannerCarousel");
-    const viewport = document.getElementById("homepageBannerViewport");
-    const dots = document.getElementById("homepageBannerDots");
-    if (!root || !viewport || !dots) return;
-
-    if (homepageBannerTimer) {
-        window.clearInterval(homepageBannerTimer);
-        homepageBannerTimer = null;
-    }
-    viewport.replaceChildren();
-    dots.replaceChildren();
-
-    const items = (Array.isArray(banners) ? banners : [])
-        .filter(function(item) {
-            return item && typeof item.url === "string" && /^https:\/\//i.test(item.url);
-        })
-        .sort(function(a, b) { return Number(a.slot) - Number(b.slot); })
-        .slice(0, 3);
-
-    if (!items.length) {
-        root.dataset.hasBanners = "false";
-        root.hidden = true;
-        return;
-    }
-
-    root.dataset.hasBanners = "true";
-    const internalPage = document.getElementById("internalPage");
-    root.hidden = Boolean(internalPage && !internalPage.hidden);
-    let activeIndex = 0;
-    const slides = [];
-    const controls = [];
-
-    function showSlide(index) {
-        activeIndex = (index + items.length) % items.length;
-        slides.forEach(function(slide, slideIndex) {
-            const active = slideIndex === activeIndex;
-            slide.classList.toggle("is-active", active);
-            slide.setAttribute("aria-hidden", active ? "false" : "true");
-        });
-        controls.forEach(function(button, buttonIndex) {
-            button.classList.toggle("is-active", buttonIndex === activeIndex);
-            button.setAttribute("aria-current", buttonIndex === activeIndex ? "true" : "false");
-        });
-    }
-
-    items.forEach(function(item, index) {
-        const slide = document.createElement("div");
-        slide.className = "homepage-banner-slide";
-        slide.setAttribute("aria-hidden", "true");
-        const image = document.createElement("img");
-        image.src = item.url;
-        image.alt = "إعلان المتجر " + (index + 1);
-        image.loading = index === 0 ? "eager" : "lazy";
-        image.decoding = "async";
-        slide.appendChild(image);
-        viewport.appendChild(slide);
-        slides.push(slide);
-
-        if (items.length > 1) {
-            const button = document.createElement("button");
-            button.type = "button";
-            button.className = "homepage-banner-dot";
-            button.setAttribute("aria-label", "عرض الإعلان " + (index + 1));
-            button.addEventListener("click", function() {
-                showSlide(index);
-                restartTimer();
-            });
-            dots.appendChild(button);
-            controls.push(button);
-        }
-    });
-
-    function restartTimer() {
-        if (homepageBannerTimer) window.clearInterval(homepageBannerTimer);
-        homepageBannerTimer = null;
-        if (items.length > 1 && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-            homepageBannerTimer = window.setInterval(function() {
-                showSlide(activeIndex + 1);
-            }, 5000);
-        }
-    }
-
-    showSlide(0);
-    restartTimer();
-}
- 
-async function initializeHomepageBanners() {
-    try {
-        const response = await fetch("/api/store-settings", {
-            headers: {Accept: "application/json"},
-            cache: "no-store"
-        });
-        if (!response.ok) return;
-        const data = await response.json();
-        renderHomepageBanners(data.homepage_banners);
-    } catch (error) {
-        console.warn("Homepage banners load skipped:", error);
-    }
-}
-
 /* =========================
    HOME-ONLY DHIKR / REMINDERS
 ========================= */
@@ -418,9 +286,6 @@ function setDhikrHomeVisibility() {
     const isHome = !internalPage || internalPage.hidden;
     bar.hidden = !isHome;
     bar.setAttribute("aria-hidden", isHome ? "false" : "true");
-
-    const banner = document.getElementById("homepageBannerCarousel");
-    if (banner) banner.hidden = !isHome || banner.dataset.hasBanners !== "true";
 }
 
 function initializeDhikrHomeVisibility() {
@@ -709,12 +574,6 @@ function initializeMenu() {
         );
     }
 
-    document.addEventListener("keydown", function(event) {
-        if (event.key === "Escape" && elements.drawer && elements.drawer.classList.contains("active")) {
-            closeMenu();
-        }
-    });
-
 
     const drawerLinks = document.querySelectorAll(".drawer-link");
 
@@ -795,7 +654,6 @@ function openMenu() {
 
     elements.drawer.classList.add("active");
     elements.overlay.classList.add("active");
-    if (elements.menuBtn) elements.menuBtn.setAttribute("aria-expanded", "true");
 
     document.body.style.overflow = "hidden";
 }
@@ -812,7 +670,6 @@ function closeMenu() {
 
     elements.drawer.classList.remove("active");
     elements.overlay.classList.remove("active");
-    if (elements.menuBtn) elements.menuBtn.setAttribute("aria-expanded", "false");
 
     document.body.style.overflow = "";
 }
@@ -836,11 +693,10 @@ function removeAllCategory() {
 
     state.selectedCategory = "games";
 
-    const defaultCategory =
-        document.querySelector('.category[data-category="games"]') ||
+    const firstCategory =
         document.querySelector(".category");
 
-    if (defaultCategory) {
+    if (firstCategory) {
 
         document
             .querySelectorAll(".category")
@@ -849,10 +705,10 @@ function removeAllCategory() {
 
             });
 
-        defaultCategory.classList.add("active");
+        firstCategory.classList.add("active");
 
         state.selectedCategory =
-            defaultCategory.getAttribute(
+            firstCategory.getAttribute(
                 "data-category"
             ) || "games";
     }
@@ -868,7 +724,7 @@ const GAME_CATALOG = [
     { title:"Roblox", aliases:["roblox","roblox game","روبلوكس"] },
     { title:"جواكر", aliases:["جواكر","jawaker"] },
     { title:"Yalla Ludo", aliases:["yalla ludo","يلا لودو"] },
-    { title:"Clash of Clans", aliases:["clash of clans"] },
+    { title:"Clash of Clans", aliases:["clash of clans","clash"] },
     { title:"فري فاير", aliases:["free fire","فري فاير"] },
     { title:"Yalla Ludo Gold", aliases:["yalla ludo gold"] },
     { title:"Lords mobile", aliases:["lords mobile"] },
@@ -880,13 +736,13 @@ const GAME_CATALOG = [
     { title:"City Of Crime Gang War", aliases:["city of crime gang war","city of crime gang wars"] },
     { title:"Marvel Rivals", aliases:["marvel rivals","marvel reveals","مارفل ريفيلز","مارفل رايفلز"] },
     { title:"Whiteout Survival", aliases:["whiteout survival"] },
-    { title:"Genshin Impact", aliases:["genshin impact","genshen impact","جينشن امباكت","جينشن"] },
+    { title:"Genshin Impact", aliases:["genshin impact"] },
     { title:"Super SUS", aliases:["super sus"] },
     { title:"Stumble Guys", aliases:["stumble guys"] },
     { title:"Honkai: Star Rail", aliases:["honkai","honkai star rail","star rail","honkai : star rail","هونكاي ستار ريل"] },
     { title:"Yalla Ludo Gold Codes", aliases:["yalla ludo gold codes"] },
     { title:"Yalla Ludo Diamonds Codes", aliases:["yalla ludo diamonds codes"] },
-    { title:"Mobile Legends: Bang Bang", aliases:["mobile legends","mobile legends turkish","mobile legends bang bang","mobile legend global","mlbb","موبايل ليجندز"] },
+    { title:"Mobile Legends: Bang Bang", aliases:["mobile legends","mobile legends turkish","mobile legends bang bang","mlbb","موبايل ليجندز"] },
     { title:"Hero Clash", aliases:["hero clash"] },
     { title:"Oxide : Survival Island", aliases:["oxide","survival island"] },
         { title:"King Shot", aliases:["king shot"] },
@@ -897,7 +753,7 @@ const GAME_CATALOG = [
     { title:"Blood Strike", aliases:["blood strike","bloodstrike","بلود سترايك"] },
     { title:"Acecraft", aliases:["acecraft","ace craft","إيس كرافت","ايس كرافت"] },
     { title:"Arena Breakout", aliases:["arena breakout","arena breakout mobile","أرينا بريك أوت"] },
-    { title:"Ludo Club", aliases:["ludo club","ludo club game","ludo clud","لودو كلوب"] },
+    { title:"Ludo Club", aliases:["ludo club","ludo club game","لودو كلوب"] },
         { title:"AFK Journey", aliases:["afk journey"] },
     { title:"Division Resurgence", aliases:["division resurgence"] },
     { title:"Age Of Empires Mobile", aliases:["age of empires"] },
@@ -962,12 +818,7 @@ const GAME_CATALOG = [
     { title:"Overmortal Idle Global", aliases:["overmortal idle"] },
     { title:"Onmyoji Arena", aliases:["onmyoji arena"] },
     { title:"My Singing Monsters", aliases:["my singing","monsters"] },
-    { title:"Stormshot", aliases:["stormshot"] },
-    { title:"Honor of Kings", aliases:["honor of kings","honor of king"] },
-    { title:"Isekai Feast", aliases:["isekai feast","isekai feast tales of recipes"] },
-    { title:"Jade Dynasty", aliases:["jade dynasty","jade dynasty new fantasy"] },
-    { title:"Deadly Dudes", aliases:["deadly dudes"] },
-    { title:"Ensemble Stars Music", aliases:["ensemble stars music"] }
+    { title:"Stormshot", aliases:["stormshot"] }
 ];
 
 function normalizeGameText(value) {
@@ -1018,22 +869,11 @@ function getGameProductsIndex() {
     if (state.gameProductsSource === state.products && state.gameProductsIndex) return state.gameProductsIndex;
 
     const index = new Map();
-    const classifier = window.NemerProductClassifier;
-    const categoryMap = state.nemerCategoryMap;
     state.products.forEach(function(product) {
-        let gameKey = null;
-        if (classifier && categoryMap) {
-            const classification = classifier.classifyProduct(product, categoryMap);
-            if (classification.status !== "classified" || classification.section !== "games") return;
-            gameKey = classification.gameKey;
-            if (!gameKey) return;
-        } else {
-            const match = findGameMatch(product);
-            gameKey = match && match.title;
-        }
-        if (!gameKey) return;
-        if (!index.has(gameKey)) index.set(gameKey, []);
-        index.get(gameKey).push(product);
+        const match = findGameMatch(product);
+        if (!match) return;
+        if (!index.has(match.title)) index.set(match.title, []);
+        index.get(match.title).push(product);
     });
 
     state.gameProductsSource = state.products;
@@ -1229,7 +1069,25 @@ function cleanGameCategoryName(value) {
 }
 
 function getGameProducts(gameTitle) {
-    return getProductsForGame(gameTitle);
+    return state.products.filter(function(product) {
+        const text = normalizeGameText(
+            String(product.category_name || "") + " " +
+            String(product.name || "")
+        );
+
+        if (isPubgGame(gameTitle)) {
+            return text.includes("ببجي") || text.includes("pubg");
+        }
+
+        // جواكر: اربط كل منتجات جواكر مباشرة بالنص القادم من الكتالوج،
+        // ثم دع getJawakerGroupTitle يفرزها إلى المربعات الثلاثة.
+        if (normalizeGameText(gameTitle).includes("jawaker") || normalizeGameText(gameTitle).includes("جواكر")) {
+            return text.includes("جواكر") || text.includes("jawaker");
+        }
+
+        const match = findGameMatch(product);
+        return match && match.title === gameTitle;
+    });
 }
 
 function getRobloxGroupTitle(product) {
@@ -2581,7 +2439,7 @@ async function submitGamePickerOrder(product, root) {
             throw new Error(data.message || "تعذر إنشاء الطلب");
         }
         if (data.balance !== undefined) updateBalance(data.balance);
-        showToast(data.message || "تم إرسال الطلب بنجاح.");
+        showToast("تم إرسال الطلب بنجاح.");
         if (root) {
             root.querySelectorAll("input").forEach(function(input) { input.value = ""; });
         }
@@ -3902,7 +3760,7 @@ function renderBalanceProductPicker(group) {
                 const data=await response.json();
                 if(!response.ok||data.status==="ERROR")throw new Error(data.message||"تعذر إنشاء الطلب");
                 if(data.balance!==undefined)updateBalance(data.balance);
-                showToast(data.message || "تم إرسال الطلب بنجاح.");
+                showToast("تم إرسال الطلب بنجاح.");
             })
             .catch(function(error){console.error("Balance order error:",error);showToast(error.message||"تعذر إنشاء الطلب.");})
             .finally(function(){submit.disabled=false;});
@@ -3911,36 +3769,16 @@ function renderBalanceProductPicker(group) {
     window.scrollTo({top:0,behavior:"smooth"});
 }
 function getProductCategory(product) {
-    const classifier = window.NemerProductClassifier;
-    const categoryMap = state.nemerCategoryMap;
-    if (!classifier || !categoryMap) return "other";
-    const classification = classifier.classifyProduct(product, categoryMap);
-    return classification.status === "classified" ? classification.section : "other";
+    const text = String(product.category_name || product.name || "").toLowerCase();
+    if (/جواكر|فري فاير|free fire|ببجي|pubg|لودو|blood strike|روبلوكس|roblox|كلاش|clash|فالورانت|valorant|minecraft|ماينكرافت|fifa|فورتنايت|fortnite/.test(text)) return "games";
+    if (/انستغرام|instagram|فيس بوك|facebook|تيك توك|tiktok|تلجرام|telegram|وتساب|whatsapp|واتساب|سناب|snapchat|كواي|kwai|يوتيوب|youtube|تويتر|twitter/.test(text)) return "social";
+    if (/رقم|وحدات|رصيد|شحن|استرداد رصيد|mtn|syriatel|زين|شامنا/.test(text)) return "numbers";
+    return "other";
 }
 
 async function loadProducts(options) {
     options = options || {};
     if (state.productsLoadingPromise) return state.productsLoadingPromise;
-    if (!state.nemerCategoryMap) {
-        state.productsLoadingPromise = ensureNemerCategoryMap().then(function() {
-            state.productsLoadingPromise = null;
-            return loadProducts(options);
-        }).catch(function(error) {
-            state.productsLoadingPromise = null;
-            state.nemerCategoryMapFailed = true;
-            console.error("Product classification map unavailable; refusing to display products in incorrect sections:", error);
-            if (elements.products) {
-                elements.products.innerHTML = "<div class=\"products-loading\"><p>تعذر تحميل خريطة تصنيف المنتجات. لم نعرض المنتجات في أقسام خاطئة.</p><button class=\"buy-btn\" type=\"button\" id=\"retryProductMap\">↻ إعادة المحاولة</button></div>";
-                const retry = document.getElementById("retryProductMap");
-                if (retry) retry.addEventListener("click", function() {
-                    state.nemerCategoryMapFailed = false;
-                    loadProducts({force:true}).catch(function(){});
-                });
-            }
-            throw error;
-        });
-        return state.productsLoadingPromise;
-    }
 
     // اعرض آخر نسخة محفوظة فورًا، ثم حدّثها في الخلفية. هذا يلغي انتظار
     // اتصال Nemer عند كل فتح للموقع أو صفحة الألعاب.
@@ -3971,36 +3809,29 @@ async function loadProducts(options) {
     state.productsLoadingPromise = (async function() {
         try {
             const controller = new AbortController();
-            // المهلة تشمل استلام الرد وقراءة جسم JSON بالكامل.
+            // مهلة قصيرة مع إبقاء الواجهة مستجيبة.
             const timeout = setTimeout(function() { controller.abort(); }, 15000);
             let response;
-            let data;
             try {
                 response = await fetch(BACKEND_URL + "/api/products", {
                     headers:{Accept:"application/json"},
                     cache:"no-store",
                     signal: controller.signal
                 });
-                data = await response.json();
             } catch (error) {
                 if (error && error.name === "AbortError") {
                     throw new Error("انتهت مهلة تحميل منتجات المتجر.");
-                }
-                if (error instanceof SyntaxError) {
-                    throw new Error("استجابة المنتجات من الخادم ليست JSON صالحًا.");
                 }
                 throw error;
             } finally {
                 clearTimeout(timeout);
             }
-            if (!response.ok || !data || typeof data !== "object" || data.status === "ERROR") {
-                throw new Error(data && data.message ? data.message : "تعذر تحميل المنتجات");
-            }
-            if (!Array.isArray(data.products)) {
-                throw new Error("استجابة المنتجات من الخادم لا تحتوي على قائمة منتجات صالحة.");
+            const data = await response.json();
+            if (!response.ok || data.status === "ERROR") {
+                throw new Error(data.message || "تعذر تحميل المنتجات");
             }
 
-            state.products = data.products;
+            state.products = Array.isArray(data.products) ? data.products : [];
             state.profitRate = Number(data.profit_rate) || 0;
             state.numberProfitRate = Number(data.number_profit_rate) || 0;
             state.profitRateLoaded = true;
@@ -4163,7 +3994,7 @@ async function submitProductOrder(product) {
         if (!response.ok || data.status === "ERROR") throw new Error(data.message || "تعذر إنشاء الطلب");
         closeModal();
         if (data.balance !== undefined) updateBalance(data.balance);
-        showToast(data.message || "تم إنشاء الطلب بنجاح.");
+        showToast("تم إنشاء الطلب بنجاح.");
     } catch (error) {
         console.error("Order error:", error);
         showToast(error.message || "تعذر إنشاء الطلب.");
@@ -4186,50 +4017,6 @@ function initializeTheme() {
     document.documentElement.dataset.theme = saved === "light" ? "light" : "dark";
 }
 
-
-
-function initializeMobileBottomNavigation() {
-    const nav = document.getElementById("mobileBottomNav");
-    if (!nav) return;
-    const items = Array.from(nav.querySelectorAll("[data-bottom-nav]"));
-    function setActive(key) {
-        items.forEach(function(item) {
-            const active = item.getAttribute("data-bottom-nav") === key;
-            item.classList.toggle("is-active", active);
-            if (active) item.setAttribute("aria-current", "page");
-            else item.removeAttribute("aria-current");
-        });
-    }
-    nav.addEventListener("click", function(event) {
-        const item = event.target.closest("[data-bottom-nav]");
-        if (!item || !nav.contains(item)) return;
-        const key = item.getAttribute("data-bottom-nav");
-        if (key === "menu") {
-            event.preventDefault();
-            const menuButton = document.getElementById("menuBtn");
-            if (menuButton) menuButton.click();
-            return;
-        }
-        if (key === "home") {
-            event.preventDefault();
-            setActive("home");
-            window.location.reload();
-            return;
-        }
-        if (key === "notifications" || key === "orders") {
-            event.preventDefault();
-            setActive(key);
-            handleAction(key);
-            return;
-        }
-        if (key === "balance") setActive("balance");
-    });
-    const internal = document.getElementById("internalPage");
-    if (internal && !internal.hidden) {
-        const title = document.getElementById("internalPageTitle");
-        if (title && title.textContent.trim() === "الإشعارات") setActive("notifications");
-    }
-}
 
 function initializeWhatsAppHitArea() {
     const supportButton = document.querySelector(".whatsapp-float");

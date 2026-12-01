@@ -12,7 +12,6 @@
     "express": "^4.22.3",
     "@sentry/node": "^10.20.0",
     "pg": "^8.23.0",
-    "libphonenumber-js": "^1.13.13",
-    "@aws-sdk/client-s3": "^3.850.0"
+    "libphonenumber-js": "^1.13.13"
   }
 }

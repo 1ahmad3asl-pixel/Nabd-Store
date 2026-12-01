@@ -17,4 +17,3 @@ Keep every device on the current shared site content and functionality while all
 
 ## Constraints
 Preserve desktop behavior as source of truth; do not alter order, pricing, Nemer API, database, secrets, or Render configuration.
-
