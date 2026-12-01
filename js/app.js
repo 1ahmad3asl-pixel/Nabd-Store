@@ -223,7 +223,7 @@ document.addEventListener("click", function (event) {
 function registerNabdServiceWorker() {
     if (!("serviceWorker" in navigator)) return;
     window.addEventListener("load", function () {
-        navigator.serviceWorker.register("/sw.js?v=20261201-sidebar2", {scope:"/"})
+        navigator.serviceWorker.register("/sw.js?v=20261201-home3", {scope:"/"})
             .catch(function (error) {
                 console.warn("Service worker registration skipped:", error);
             });
