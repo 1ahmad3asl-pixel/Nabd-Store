@@ -10,7 +10,7 @@
   },
   "dependencies": {
     "express": "^4.22.3",
-    "@sentry/node": "^11.20.0",
+    "@sentry/node": "^11.23.0",
     "pg": "^8.23.0",
     "libphonenumber-js": "^1.13.13",
     "@aws-sdk/client-s3": "^3.850.0"
