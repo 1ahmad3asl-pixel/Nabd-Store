@@ -1,9 +1,22 @@
-const NEMER_API_BASE = "https://nemer-card.com";
+const NEMER_PROXY_URL = String(process.env.NEMER_PROXY_URL || "").trim().replace(/\/+$/, "");
+const NABD_PROXY_SECRET = String(process.env.NABD_PROXY_SECRET || "").trim();
 
 async function nemerRequest(endpoint, options = {}) {
-    const apiToken = String(process.env.NEMER_API_TOKEN || "").trim();
-    if (!apiToken) {
-        throw new Error("NEMER_API_TOKEN is missing from the Render environment.");
+    if (!NEMER_PROXY_URL) {
+        throw new Error("NEMER_PROXY_URL is missing from the Render environment.");
+    }
+    if (!NABD_PROXY_SECRET) {
+        throw new Error("NABD_PROXY_SECRET is missing from the Render environment.");
+    }
+
+    let proxyUrl;
+    try {
+        proxyUrl = new URL(NEMER_PROXY_URL);
+    } catch {
+        throw new Error("NEMER_PROXY_URL is not a valid URL.");
+    }
+    if (proxyUrl.protocol !== "https:") {
+        throw new Error("NEMER_PROXY_URL must use HTTPS.");
     }
 
     const controller = new AbortController();
@@ -13,13 +26,13 @@ async function nemerRequest(endpoint, options = {}) {
     let responseText;
     try {
         response = await fetch(
-            NEMER_API_BASE + endpoint,
+            NEMER_PROXY_URL + endpoint,
             {
                 method: options.method || "GET",
                 headers: {
                     "Accept": "application/json",
                     "Content-Type": "application/json",
-                    "api-token": apiToken
+                    "x-nabd-proxy-secret": NABD_PROXY_SECRET
                 },
                 body: options.body !== undefined
                     ? JSON.stringify(options.body)
@@ -33,7 +46,7 @@ async function nemerRequest(endpoint, options = {}) {
         const networkError = new Error(
             error && error.name === "AbortError"
                 ? "انتهت مهلة الاتصال بخدمة Nemer Card."
-                : "Nemer Card network error: " + (error?.message || "unknown fetch error")
+                : "Nemer Card proxy network error: " + (error?.message || "unknown fetch error")
         );
         // The request may have reached Nemer even though its response was lost.
         networkError.outcomeUnknown = true;
@@ -59,12 +72,19 @@ async function nemerRequest(endpoint, options = {}) {
         throw error;
     }
 
+    const redactSecrets = value => {
+        let safeValue = String(value);
+        for (const secret of [NABD_PROXY_SECRET, process.env.NEMER_API_TOKEN]) {
+            if (secret) safeValue = safeValue.split(secret).join("[REDACTED]");
+        }
+        return safeValue;
+    };
+
     if (!response.ok) {
         const apiMessage = data.message || data.error || data.detail || "";
         const apiCode = data.code !== undefined ? " (code " + data.code + ")" : "";
-        const safeMessage = String(apiMessage || responseText.slice(0, 240) || response.statusText || "No response details")
+        const safeMessage = redactSecrets(apiMessage || responseText.slice(0, 240) || response.statusText || "No response details")
             .replace(/\s+/g, " ")
-            .split(apiToken).join("[REDACTED]")
             .slice(0, 240);
         const error = new Error("Nemer Card API HTTP " + response.status + apiCode + ": " + safeMessage);
         // A provider-side 5xx can occur after an order has already been accepted.
@@ -74,9 +94,8 @@ async function nemerRequest(endpoint, options = {}) {
 
     if (String(data?.status || "").toLowerCase() === "error") {
         const apiMessage = data.message || data.error || data.detail || "The provider rejected the request.";
-        const safeMessage = String(apiMessage)
+        const safeMessage = redactSecrets(apiMessage)
             .replace(/\s+/g, " ")
-            .split(apiToken).join("[REDACTED]")
             .slice(0, 240);
         throw new Error("Nemer Card API error: " + safeMessage);
     }
@@ -85,7 +104,7 @@ async function nemerRequest(endpoint, options = {}) {
 }
 
 async function getNemerProducts() {
-    // الأسعار والمنتجات تُجلب مباشرة من Nemer دائمًا.
+    // الأسعار والمنتجات تُجلب مباشرة من Nemer عبر Cloudflare Worker دائمًا.
     // لا نستخدم Cache هنا حتى لا يتم تنفيذ طلب أو تسعير اعتمادًا على سعر قديم.
     const response = await nemerRequest("/client/api/products");
 
