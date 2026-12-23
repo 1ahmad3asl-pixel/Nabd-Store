@@ -1,17 +1,17 @@
-const NEMER_PROXY_URL = String(process.env.NEMER_PROXY_URL || "").trim().replace(/\/+$/, "");
-const NABD_PROXY_SECRET = String(process.env.NABD_PROXY_SECRET || "").trim();
-
 async function nemerRequest(endpoint, options = {}) {
-    if (!NEMER_PROXY_URL) {
+    const proxyBaseUrl = String(process.env.NEMER_PROXY_URL || "").trim().replace(/\/+$/, "");
+    const proxySecret = String(process.env.NABD_PROXY_SECRET || "").trim();
+
+    if (!proxyBaseUrl) {
         throw new Error("NEMER_PROXY_URL is missing from the Render environment.");
     }
-    if (!NABD_PROXY_SECRET) {
+    if (!proxySecret) {
         throw new Error("NABD_PROXY_SECRET is missing from the Render environment.");
     }
 
     let proxyUrl;
     try {
-        proxyUrl = new URL(NEMER_PROXY_URL);
+        proxyUrl = new URL(proxyBaseUrl);
     } catch {
         throw new Error("NEMER_PROXY_URL is not a valid URL.");
     }
@@ -26,13 +26,13 @@ async function nemerRequest(endpoint, options = {}) {
     let responseText;
     try {
         response = await fetch(
-            NEMER_PROXY_URL + endpoint,
+            proxyBaseUrl + endpoint,
             {
                 method: options.method || "GET",
                 headers: {
                     "Accept": "application/json",
                     "Content-Type": "application/json",
-                    "x-nabd-proxy-secret": NABD_PROXY_SECRET
+                    "x-nabd-proxy-secret": proxySecret
                 },
                 body: options.body !== undefined
                     ? JSON.stringify(options.body)
@@ -74,7 +74,7 @@ async function nemerRequest(endpoint, options = {}) {
 
     const redactSecrets = value => {
         let safeValue = String(value);
-        for (const secret of [NABD_PROXY_SECRET, process.env.NEMER_API_TOKEN]) {
+        for (const secret of [proxySecret, process.env.NEMER_API_TOKEN]) {
             if (secret) safeValue = safeValue.split(secret).join("[REDACTED]");
         }
         return safeValue;
